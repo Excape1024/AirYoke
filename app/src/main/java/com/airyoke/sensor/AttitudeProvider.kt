@@ -6,6 +6,8 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.SystemClock
+import android.os.Handler
+import android.os.HandlerThread
 import android.util.Log
 
 /**
@@ -24,16 +26,13 @@ import android.util.Log
  *
  * ## 传感器速率
  *
- * 用 `SENSOR_DELAY_GAME`（约 50Hz）。手机上 `getRotationMatrixFromVector` 的结果会
- * 在内部做平滑，要更高的原始速率意义不大；100Hz 的输出由 [com.airyoke.core] 侧的
- * 发送节奏决定，与传感器回调速率解耦。
- *
- * 需要在清单里声明 `HIGH_SAMPLING_RATE_SENSORS`，否则 targetSdk 31+ 会被系统限速。
+ * 独立线程请求 100Hz，并关闭批处理；实际速率取决于传感器与系统调度。
+ * 回调附带硬件样本时间，发送端可拒绝过期姿态，不用重复旧样本伪装高频采样。
  */
 class AttitudeProvider(
     context: Context,
     /** 收到新的旋转矩阵时回调。**注意：数组会被复用，回调内必须立即消费或自行复制。** */
-    private val onRotationMatrix: (FloatArray) -> Unit,
+    private val onRotationMatrix: (FloatArray, Long) -> Unit,
 ) : SensorEventListener {
 
     private val sensorManager =
@@ -61,6 +60,7 @@ class AttitudeProvider(
 
     /** 是否已注册。重复注册会让同一份事件被投递多次。 */
     private var registered = false
+    private var worker: HandlerThread? = null
 
     fun start() {
         if (registered) return
@@ -69,8 +69,11 @@ class AttitudeProvider(
             Log.w(TAG, "设备没有旋转矢量传感器，无法采集姿态")
             return
         }
-        sensorManager.registerListener(this, target, SensorManager.SENSOR_DELAY_GAME)
-        registered = true
+        val thread = HandlerThread("attitude-sampling").also { it.start() }
+        worker = thread
+        // 请求 100Hz，实际频率以统计为准；零批处理延迟。
+        registered = sensorManager.registerListener(this, target, 10_000, 0, Handler(thread.looper))
+        if (!registered) { thread.quitSafely(); worker = null; Log.e(TAG, "姿态传感器注册失败") }
         sampleCount = 0
         windowStartMs = SystemClock.elapsedRealtime()
     }
@@ -79,11 +82,12 @@ class AttitudeProvider(
         if (!registered) return
         sensorManager.unregisterListener(this)
         registered = false
+        worker?.quitSafely(); worker = null
     }
 
     override fun onSensorChanged(event: SensorEvent) {
         SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
-        onRotationMatrix(rotationMatrix)
+        onRotationMatrix(rotationMatrix, event.timestamp / 1_000_000)
         updateRateStats()
     }
 

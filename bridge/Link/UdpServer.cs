@@ -77,15 +77,6 @@ public sealed class UdpServer : IDisposable
             try
             {
                 var result = await client.ReceiveAsync(_cts.Token).ConfigureAwait(false);
-                LastReceiveUtc = DateTime.UtcNow;
-
-                // 记下来源地址：这就是手机，后面所有回包都发这里
-                if (_phoneEndPoint is null || !_phoneEndPoint.Equals(result.RemoteEndPoint))
-                {
-                    _phoneEndPoint = result.RemoteEndPoint;
-                    _log($"手机已连接：{result.RemoteEndPoint}");
-                }
-
                 HandleDatagram(result.Buffer, result.RemoteEndPoint);
             }
             catch (OperationCanceledException)
@@ -131,6 +122,10 @@ public sealed class UdpServer : IDisposable
 
         if (Protocol.TryDecodeState(span, out var state))
         {
+            if (_phoneEndPoint != null && !_phoneEndPoint.Equals(from) &&
+                (DateTime.UtcNow - LastReceiveUtc).TotalMilliseconds < 500) return;
+            _phoneEndPoint = from;
+            LastReceiveUtc = DateTime.UtcNow;
             _onState(state);
         }
     }

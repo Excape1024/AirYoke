@@ -1,0 +1,14 @@
+<Window x:Class="AirYoke.Bridge.Desktop.CloseChoiceWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="关闭 AirYoke" Width="460" Height="300" ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
+ Background="#111A26" Foreground="#EDF3FA" FontFamily="Microsoft YaHei UI" ShowInTaskbar="False">
+ <StackPanel Margin="28">
+  <TextBlock Text="关闭窗口后，如何处理？" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,16"/>
+  <TextBlock Text="隐藏到托盘后，手机连接和操纵继续运行。&#10;退出程序将释放操纵并停止桥接。" Foreground="#A6B4C7" LineHeight="24" Margin="0,0,0,18"/>
+  <CheckBox x:Name="Remember" Content="记住我的选择，可在设置中修改" Foreground="#D1DCEB" Margin="0,0,0,24"/>
+  <UniformGrid Columns="2">
+   <Button Content="退出程序" Click="ExitClick" Height="42" Margin="0,0,8,0" Background="#253449" Foreground="White" BorderThickness="0"/>
+   <Button Content="隐藏到托盘" Click="TrayClick" Height="42" Margin="8,0,0,0" Background="#83B9FF" Foreground="#101A29" BorderThickness="0"/>
+  </UniformGrid>
+ </StackPanel>
+</Window>

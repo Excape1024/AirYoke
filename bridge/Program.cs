@@ -37,6 +37,12 @@ public static class Program
 
     public static async Task<int> Main(string[] args)
     {
+        if (args.Contains("--linktest")) return await LinkIntegrationTest.Run();
+        if (args.Contains("--bluetooth-smoke"))
+        {
+            using var bluetooth = new BluetoothServer(_ => { }, Console.WriteLine);
+            return bluetooth.Start() ? 0 : 1;
+        }
         if (args.Contains("--enginewatch-v2") || args.Contains("--enginewatch-fbw"))
         {
             Console.OutputEncoding = Encoding.UTF8;
@@ -396,13 +402,13 @@ public static class Program
             return false;
         }
 
-        return ControlSelfTest.Run() && AircraftSelfTest.Run();
+        return ControlSelfTest.Run() && AircraftSelfTest.Run() && LinkSelfTest.Run();
     }
 
     private static void PrintBanner()
     {
         Console.WriteLine();
-        Console.WriteLine("  AirYoke 1.5.1 桥接程序 —— 手机当客机操纵盘");
+        Console.WriteLine("  AirYoke 2.0.1 桥接程序 —— 手机当飞行操纵盘");
         Console.WriteLine("  ─────────────────────────────────────────");
         Console.WriteLine($"  监听端口 {Protocol.Port}（UDP 广播 + TCP 回环）");
     }
@@ -412,7 +418,7 @@ public static class Program
         Console.WriteLine("""
             用法: AirYoke.Bridge [选项]
 
-            把手机通过 USB 线发来的姿态数据送进微软模拟飞行。
+            默认启动图形界面，蓝牙优先并保留 USB 有线回退。
 
             两条通道会自动就绪，用哪条由手机决定：
               A. USB 网络共享 + UDP   手机打开「USB 网络共享」即可，免装驱动
@@ -422,11 +428,13 @@ public static class Program
               -h, --help    显示本帮助
 
               --selftest   仅运行协议自检
+              --linktest   本机空转通信集成测试，运行前退出其他桥接实例
+              --bluetooth-smoke   检查本机蓝牙服务注册
               --dry-run    仅验证手机链路，不连接模拟器
               --enginewatch-v2   只读观察 V2 双杆与双发 N1，十秒后退出
               --enginewatch-fbw  只读观察 FlyByWire 双杆与双发 N1，十秒后退出
 
-            版本 1.5.1 使用协议五，支持 V2 / FlyByWire 双杆与双发 N1，请与 1.5.1 手机端配套使用。
+            版本 2.0.1 使用协议七，新增通用机模；V2 / FlyByWire 保留双杆与双发 N1，请配套更新两端。
             """);
     }
 }

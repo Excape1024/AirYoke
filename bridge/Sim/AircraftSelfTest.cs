@@ -61,7 +61,7 @@ internal static class AircraftSelfTest
                 source.Record(model, 1, 35);
                 Check(output.BuildTelemetry(44).ThrottlePos2 != next.ThrottlePos, "两杆不一致时不得合并或平均");
                 var bytes = new byte[Protocol.TelemetrySize]; Protocol.EncodeTelemetry(next, bytes);
-                Check(bytes.Length == 63 && bytes[2] == 5 && bytes[45] == model && bytes[46] == 15, "协议五扩展布局错误");
+                Check(bytes.Length == 80 && bytes[2] == 7 && bytes[45] == model && bytes[46] == 15 && bytes[77] == 5, "协议七扩展布局错误");
                 Check(Protocol.TryDecodeTelemetry(bytes, out var decoded) && decoded == next, "扩展遥测往返失败");
                 bytes[2] = 4;
                 Check(!Protocol.TryDecodeTelemetry(bytes, out _), "必须拒绝旧协议遥测");
@@ -88,7 +88,52 @@ internal static class AircraftSelfTest
                 Check((partial.Flags & 1) != 0 && (partial.Flags & 2) == 0 && partial.Age < 500,
                     "N1 失效不能污染有效杆位年龄");
             }
-            Console.WriteLine("机模、双杆、双发 N1、失效隔离与协议五自检通过");
+            // 通用模式没有机模专用回读，仍可明确接管；交还不能发送空客 CL。
+            long genericNow = 1000;
+            var genericEvents = new List<(uint Id, uint Data)>();
+            using (var genericOutput = new SimConnectOutput((id, data) => genericEvents.Add((id, data)), () => genericNow))
+            {
+                var idle = new Protocol.State(1, 3 << 3, 0, 0, 0, 0, 0, 0, 0, 123);
+                genericOutput.Apply(idle); genericOutput.TestTick(); genericEvents.Clear();
+                var manual = idle with { Seq = 2, Flags = (3 << 3) | Protocol.FlagThrottleEngaged, Throttle = 32767 };
+                genericOutput.Apply(manual); genericOutput.TestTick();
+                Check(genericEvents.Contains((4u, 16383u)), "通用模式必须在无专用反馈时输出标准油门");
+                Check(!genericEvents.Any(e => e.Id is 30 or 31), "通用模式不能发送专用校准轴");
+                var genericTelemetry = genericOutput.BuildTelemetry(1);
+                Check(genericTelemetry.Aircraft == 3 && genericTelemetry.EngineFlags == 0, "通用模式不能伪造杆位或错误报机模不匹配");
+                genericEvents.Clear(); genericOutput.Apply(idle); genericOutput.TestTick();
+                Check(!genericEvents.Any(e => e.Id is 4 or 30 or 31), "通用交还不能发 CL 或零油门");
+                genericOutput.TestFlapsCount(3);
+                genericNow += 100; genericEvents.Clear();
+                genericOutput.Apply(idle with { Buttons = 0x4000, Aux = 1 << 10 }); genericOutput.TestTick();
+                Check(genericEvents.Contains((32u, 8192u)), "三档襟翼中间位置映射错误");
+                genericOutput.TestFlapsCount(9);
+                genericNow += 100; genericEvents.Clear();
+                genericOutput.Apply(idle with { Buttons = 0x4000, Aux = 7 << 10 }); genericOutput.TestTick();
+                Check(genericEvents.Contains((32u, 14335u)), "九档襟翼不能截断为五档");
+                var bytes = new byte[Protocol.TelemetrySize];
+                var actual = genericOutput.BuildTelemetry(2);
+                Protocol.EncodeTelemetry(actual, bytes);
+                Check(bytes[77] == 9 && Protocol.TryDecodeTelemetry(bytes, out var back) && back == actual, "襟翼档位回传失败");
+                genericNow += 1501; genericEvents.Clear();
+                genericOutput.Apply(idle with { Buttons = 0x4000, Aux = 7 << 10 }); genericOutput.TestTick();
+                Check(!genericEvents.Any(e => e.Id == 32) && genericOutput.BuildTelemetry(3).FlapsCount == 0, "襟翼档位过期后不能沿用");
+                genericOutput.Apply(manual with { Throttle = -32767 }); genericOutput.TestTick(); genericEvents.Clear();
+                genericNow += 501; genericOutput.TestTick();
+                Check(genericEvents.Contains((7u, 0u)) && genericEvents.Contains((4u, unchecked((uint)-16383))), "通用断线必须释放反推");
+                Check(!genericEvents.Any(e => e.Id == 6), "通用反推退出不能沿用原版空客的油门增量补偿");
+                genericEvents.Clear(); genericOutput.Apply(manual); genericOutput.TestTick();
+                Check(!genericEvents.Any(e => e.Id == 4), "断线后不能自行恢复通用油门");
+                genericOutput.Apply(idle); genericOutput.TestTick(); genericEvents.Clear();
+                genericOutput.Apply(manual); genericOutput.TestTick();
+                Check(genericEvents.Contains((4u, 16383u)), "重新交还并接管后应恢复通用油门");
+                genericOutput.ResetForAircraftLoad(); genericEvents.Clear();
+                genericOutput.Apply(manual); genericOutput.TestTick();
+                Check(genericEvents.Count == 0 && genericOutput.BuildTelemetry(4).FlapsCount == 0, "切机后应暂停控制并清除旧襟翼信息");
+                genericNow += 501; genericOutput.Apply(manual); genericOutput.TestTick();
+                Check(!genericEvents.Any(e => e.Id == 4), "切机后不能恢复上一架飞机的油门");
+            }
+            Console.WriteLine("专用与通用机模、油门交还、动态襟翼、断线释放及协议七自检通过");
             return true;
         }
         catch (InvalidOperationException ex) { Console.Error.WriteLine(ex.Message); return false; }

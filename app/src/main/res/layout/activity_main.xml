@@ -7,6 +7,7 @@
         <ToggleButton android:background="@drawable/control_toggle" android:backgroundTint="@null" android:textColor="#DDEBE7" android:layout_margin="3dp" android:id="@+id/yokeEngaged" android:layout_width="104dp" android:layout_height="48dp" android:textOn="@string/yoke_on" android:textOff="@string/yoke_off" android:textSize="12sp" />
         <ToggleButton android:background="@drawable/control_toggle" android:backgroundTint="@null" android:textColor="#DDEBE7" android:layout_margin="3dp" android:id="@+id/throttleTakeover" android:layout_width="116dp" android:layout_height="48dp" android:textOn="@string/throttle_manual" android:textOff="@string/throttle_released" android:textSize="12sp" />
         <Button android:id="@+id/calibrateButton" android:layout_width="80dp" android:layout_height="48dp" android:text="@string/calibrate" android:backgroundTint="#24574F" android:textColor="#DDF7F0" android:textSize="12sp" />
+        <Button android:id="@+id/connectionButton" android:layout_width="72dp" android:layout_height="48dp" android:text="@string/connection" android:backgroundTint="#263746" android:textColor="#DDE7EF" android:textSize="12sp" />
         <Button android:id="@+id/settingsButton" android:layout_width="80dp" android:layout_height="48dp" android:text="@string/settings" android:backgroundTint="#263746" android:textColor="#DDE7EF" android:textSize="12sp" />
     </LinearLayout>
     <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal" android:splitMotionEvents="true">
@@ -14,7 +15,7 @@
         <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:orientation="vertical" android:paddingHorizontal="8dp">
             <TextView android:id="@+id/statusText" android:layout_width="match_parent" android:layout_height="28dp" android:gravity="center" android:textSize="12sp" android:textColor="#88CCBE" />
             <TextView android:id="@+id/flightText" android:layout_width="match_parent" android:layout_height="36dp" android:gravity="center" android:textSize="18sp" android:textColor="#E3EDF2" />
-            <TextView android:id="@+id/engineText" android:layout_width="match_parent" android:layout_height="48dp" android:gravity="center" android:textSize="12sp" android:textColor="#E3EDF2" android:maxLines="2" />
+            <TextView android:id="@+id/engineText" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="28dp" android:gravity="center" android:textSize="12sp" android:textColor="#E3EDF2" android:maxLines="2" />
             <com.airyoke.ui.AttitudeIndicatorView android:id="@+id/attitudeIndicator" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
             <TextView android:id="@+id/feedbackText" android:layout_width="match_parent" android:layout_height="30dp" android:gravity="center" android:textSize="11sp" android:textColor="#9FAEBC" />
             <com.airyoke.ui.AxisSliderView android:id="@+id/rudderSlider" android:layout_width="match_parent" android:layout_height="58dp" />
@@ -31,5 +32,3 @@
         <com.airyoke.ui.AxisSliderView android:id="@+id/flapsSlider" android:layout_width="100dp" android:layout_height="match_parent" />
     </LinearLayout>
 </LinearLayout>
-
-

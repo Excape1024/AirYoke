@@ -8,10 +8,11 @@ class AircraftProtocolTest {
         false, 0, false, 100, 25f / 45, 0f, true, 1, 2, 15, 35f / 45, 83f, 84f, 12)
 
     @Test fun `新协议完整往返且字节位置与桥接一致`() {
-        val t = sample()
+        val t = sample().copy(flapsCount = 9)
         val bytes = ByteArray(Protocol.TELEMETRY_SIZE)
-        assertEquals(63, Protocol.encodeTelemetry(t, bytes))
-        assertEquals(5, bytes[2].toInt())
+        assertEquals(80, Protocol.encodeTelemetry(t, bytes))
+        assertEquals(7, bytes[2].toInt())
+        assertEquals(9, bytes[77].toInt())
         assertEquals(2, bytes[45].toInt())
         assertEquals(15, bytes[46].toInt())
         val view = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
@@ -42,7 +43,7 @@ class AircraftProtocolTest {
     }
 
     @Test fun `粘包和坏包后应恢复同步`() {
-        val first = ByteArray(63); val second = ByteArray(63)
+        val first = ByteArray(Protocol.TELEMETRY_SIZE); val second = ByteArray(Protocol.TELEMETRY_SIZE)
         Protocol.encodeTelemetry(sample(), first); Protocol.encodeTelemetry(sample(43), second)
         val bad = first.clone().also { it[30] = 123 }
         val all = byteArrayOf(1, 2, 3) + bad + first + second
@@ -52,9 +53,9 @@ class AircraftProtocolTest {
     }
 
     @Test fun `机模位不能污染校准和接管标志`() {
-        for (aircraft in 1..2) {
+        for (aircraft in 1..3) {
             val state = Protocol.State(1, (aircraft shl 3) or 5, 0, 0, 0, 0, 0, 0, 0)
-            val bytes = ByteArray(26); Protocol.encodeState(state, bytes)
+            val bytes = ByteArray(Protocol.STATE_SIZE); Protocol.encodeState(state, bytes)
             val back = Protocol.decodeState(bytes, bytes.size)!!
             assertEquals(aircraft, back.aircraft); assertTrue(back.calibrated); assertTrue(back.throttleEngaged)
         }

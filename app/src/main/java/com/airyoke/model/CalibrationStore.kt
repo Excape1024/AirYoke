@@ -3,10 +3,24 @@ package com.airyoke.model
 import android.content.Context
 import androidx.core.content.edit
 import com.airyoke.core.Mat3
+import com.airyoke.core.AxisMapping
+import com.airyoke.core.ControlProfile
+import com.airyoke.core.ControlProfiles
+import com.airyoke.core.ProfileStorage
 
 /** 保存体感零点及方向设置。油门卡位使用主界面的独立机型设置。 */
 class CalibrationStore(context: Context) {
     private val prefs = context.getSharedPreferences("airyoke.settings", Context.MODE_PRIVATE)
+    private val profilePrefs = context.getSharedPreferences("airyoke.profiles.v1", Context.MODE_PRIVATE)
+    val profiles = ControlProfiles(object : ProfileStorage {
+        override fun read(key: String): String? = profilePrefs.getString(key, null)
+        override fun write(values: Map<String, String>) {
+            profilePrefs.edit { values.forEach { (key, value) -> putString(key, value) } }
+        }
+    }, ControlProfile(
+        AxisMapping(inverted = loadInvertAileron()),
+        AxisMapping(inverted = loadInvertElevator()),
+    ))
     fun loadCalibration(): FloatArray? {
         val parts = prefs.getString("calibration.reference", null)?.split(',') ?: return null
         if (parts.size != Mat3.SIZE) return null

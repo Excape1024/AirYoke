@@ -51,6 +51,7 @@ public sealed class SimConnectOutput : ISimOutput
     private const uint EvFlaps1 = 25, EvFlaps2 = 26, EvFlaps3 = 27;
     private const uint EvApDisconnect = 28;
     private const uint EvThrottle1 = 30, EvThrottle2 = 31;
+    private const uint EvFlapsSet = 32;
     private readonly AircraftTelemetry _aircraftTelemetry;
     private byte _activeAircraft;
     private bool _requireThrottleRelease;
@@ -62,7 +63,8 @@ public sealed class SimConnectOutput : ISimOutput
     private const uint RequestTelemetry = 1;
 
     /// <summary>遥测字段数。顺序见 <see cref="DefineTelemetryFields"/>。</summary>
-    private const int TelemetryFieldCount = 14;
+    private const int TelemetryFieldCount = 15;
+    private const int FieldFlapsCount = 14;
 
     private const int FieldSpoilers = 9;
     private const int FieldThrottleLever = 10;
@@ -74,8 +76,8 @@ public sealed class SimConnectOutput : ISimOutput
     /// <summary>油门轴在"慢车"处的取值（本 App 的 0 映射到这里）。</summary>
     private const int IdleAxisData = -16383;
 
-    /// <summary>发送间隔。50Hz 对操纵面足够，也比 100Hz 少一半调用。</summary>
-    private const int SendIntervalMs = 20;
+    /// <summary>连续操纵每 10ms 读取最新快照；不回放积压帧。</summary>
+    private const int SendIntervalMs = 10;
 
     /// <summary>
     /// 反推区里每 20ms 发几个 <c>THROTTLE_DECR</c>。滑条推到底时约合 100 步/秒。
@@ -100,8 +102,11 @@ public sealed class SimConnectOutput : ISimOutput
     private Protocol.State _latest;
     private bool _hasState;
     private long _lastInputMs;
+    private long _aircraftReadyAfter;
     private long _lastTelemetryMs;
     private bool _braking;
+    private bool _yokeWriting;
+    private bool _rudderWriting;
     private long _lastAuxMs;
     private ushort _lastButtons;
     private bool _apDisconnectActive;
@@ -117,6 +122,7 @@ public sealed class SimConnectOutput : ISimOutput
     /// 不攒的话，浅反推（比如 0.3）每拍算出来不到 1 步，会被取整成 0 —— 永远推不进去。
     /// </summary>
     private double _reverseAccum;
+    private long _lastReverseStepMs;
 
     private double _lastSendMs;
 
@@ -140,6 +146,10 @@ public sealed class SimConnectOutput : ISimOutput
     }
     internal void TestTick() => SendLatest();
     internal AircraftTelemetry TestAircraft => _aircraftTelemetry;
+    internal void TestFlapsCount(double count)
+    {
+        lock (_telemetry) { _telemetry[FieldFlapsCount] = count; _telemetryTimes[FieldFlapsCount] = _clock(); }
+    }
 
     public string Name => "SimConnect";
 
@@ -209,6 +219,7 @@ public sealed class SimConnectOutput : ISimOutput
         Map(EvFlaps1, "FLAPS_1");
         Map(EvFlaps2, "FLAPS_2");
         Map(EvFlaps3, "FLAPS_3");
+        Map(EvFlapsSet, "FLAPS_SET");
     }
 
     private void Map(uint id, string name)
@@ -263,6 +274,7 @@ public sealed class SimConnectOutput : ISimOutput
         ("AUTOTHROTTLE ACTIVE", "Bool"),
         ("SPOILERS ARMED", "Bool"),
         ("BRAKE PARKING INDICATOR", "Bool"),
+        ("FLAPS NUM HANDLE POSITIONS", "Number"),
     };
 
     // ---------------- 发送 ----------------
@@ -300,6 +312,7 @@ public sealed class SimConnectOutput : ISimOutput
 
     private void SendLatest()
     {
+        if (_clock() < Interlocked.Read(ref _aircraftReadyAfter)) return;
         Protocol.State state;
         lock (_stateLock)
         {
@@ -314,19 +327,24 @@ public sealed class SimConnectOutput : ISimOutput
             state = _latest;
         }
 
+        if ((state.Flags & Protocol.FlagRelease) != 0)
+        {
+            ReleaseMomentary();
+            lock (_stateLock) { if (_latest.Seq == state.Seq) _hasState = false; }
+            return;
+        }
+
         // 未校准时不要动操纵面 —— 否则手机随便一放，飞机就跟着乱动
-        if (!state.Calibrated)
+        bool yokeWriting = state.Calibrated && (state.Session == 0 || (state.Flags & Protocol.FlagYokeEnabled) != 0);
+        if (yokeWriting || _yokeWriting)
         {
-            SendAxis(EvAileron, 0);
-            SendAxis(EvElevator, 0);
-            SendAxis(EvRudder, 0);
+            SendAxis(EvAileron, yokeWriting ? -state.AileronNorm : 0);
+            SendAxis(EvElevator, yokeWriting ? -state.ElevatorNorm : 0);
         }
-        else
-        {
-            SendAxis(EvAileron, -state.AileronNorm);
-            SendAxis(EvElevator, -state.ElevatorNorm);
-            SendAxis(EvRudder, -state.RudderNorm);
-        }
+        _yokeWriting = yokeWriting;
+        bool rudderWriting = state.Calibrated && state.Rudder != 0;
+        if (rudderWriting || _rudderWriting) SendAxis(EvRudder, rudderWriting ? -state.RudderNorm : 0);
+        _rudderWriting = rudderWriting;
 
         if (_activeAircraft != state.Aircraft)
         {
@@ -337,7 +355,7 @@ public sealed class SimConnectOutput : ISimOutput
         }
         // 机模切换、反馈中断后必须看到交还状态，禁止恢复旧的接管指令。
         if (!state.ThrottleEngaged) _requireThrottleRelease = false;
-        if (state.Aircraft != AircraftProfile.Asobo)
+        if (state.Aircraft is AircraftProfile.IniBuilds or AircraftProfile.FlyByWire)
         {
             var engine = _aircraftTelemetry.Read(state.Aircraft);
             if (state.ThrottleEngaged && !_requireThrottleRelease && engine.TryAxes(state.ThrottleNorm, out int left, out int right))
@@ -383,9 +401,19 @@ public sealed class SimConnectOutput : ISimOutput
             if ((state.Buttons & 0x2000) != 0) Transmit(EvSpoilersSet, (uint)Math.Round((state.Aux & 1023) * 16383.0 / 1023));
             if ((state.Buttons & 0x4000) != 0)
             {
-                uint? flapEvent = ((state.Aux >> 10) & 7) switch
-                { 0 => EvFlapsUp, 1 => EvFlaps1, 2 => EvFlaps2, 3 => EvFlaps3, 4 => EvFlapsDown, _ => null };
-                if (flapEvent.HasValue) Transmit(flapEvent.Value);
+                int index = (state.Aux >> 10) & 63;
+                if (state.Aircraft == AircraftProfile.Generic)
+                {
+                    int count = ReadFlapsCount();
+                    if (count >= 2 && index < count)
+                        Transmit(EvFlapsSet, (uint)Math.Round(index * 16383.0 / (count - 1)));
+                }
+                else
+                {
+                    uint? flapEvent = index switch
+                    { 0 => EvFlapsUp, 1 => EvFlaps1, 2 => EvFlaps2, 3 => EvFlaps3, 4 => EvFlapsDown, _ => null };
+                    if (flapEvent.HasValue) Transmit(flapEvent.Value);
+                }
             }
         }
 
@@ -404,7 +432,9 @@ public sealed class SimConnectOutput : ISimOutput
             Transmit(EvBrakeRight, unchecked((uint)-16383));
             _braking = false;
         }
-        SendAxis(EvAileron, 0); SendAxis(EvElevator, 0); SendAxis(EvRudder, 0);
+        if (_yokeWriting) { SendAxis(EvAileron, 0); SendAxis(EvElevator, 0); }
+        if (_rudderWriting) SendAxis(EvRudder, 0);
+        _yokeWriting = false; _rudderWriting = false;
     }
 
     private void ReleaseCustomReverse()
@@ -443,7 +473,8 @@ public sealed class SimConnectOutput : ISimOutput
             {
                 // 退出反推。多发几次 INCR，确保真的从反推区里出来 ——
                 // 只发一次可能只是把反推减小一点，手柄仍留在反推区内。
-                for (int i = 0; i < ExitReverseSteps; i++) Transmit(EvThrottleIncr);
+                if (_activeAircraft != AircraftProfile.Generic)
+                    for (int i = 0; i < ExitReverseSteps; i++) Transmit(EvThrottleIncr);
                 Transmit(EvReverseHold, 0);
                 _inReverse = false;
                 _reverseAccum = 0;
@@ -459,12 +490,15 @@ public sealed class SimConnectOutput : ISimOutput
         {
             Transmit(EvReverseHold, 1);
             _inReverse = true;
+            _lastReverseStepMs = _clock() - 20;
         }
 
         // 轴压在慢车：轴量若还停在别处，会把刚推进去的反推顶回来
         Transmit(EvThrottle, unchecked((uint)IdleAxisData));
 
-        _reverseAccum += Math.Abs(normalized) * ReverseStepsPerTick;
+        long elapsed = Math.Clamp(_clock() - _lastReverseStepMs, 0, 50);
+        _lastReverseStepMs = _clock();
+        _reverseAccum += Math.Abs(normalized) * ReverseStepsPerTick * elapsed / 20.0;
         int steps = (int)_reverseAccum;
         _reverseAccum -= steps;
         for (int i = 0; i < steps; i++) Transmit(EvThrottleDecr);
@@ -515,13 +549,13 @@ public sealed class SimConnectOutput : ISimOutput
         var engine = _aircraftTelemetry.Read(selected);
         // 一次性快照，避免逐个字段加锁（每 100ms 一次，锁本身不贵，但读 11 次没必要）
         Span<double> f = stackalloc double[TelemetryFieldCount];
-        bool complete = IsConnected;
+        bool complete = IsConnected && _clock() >= Interlocked.Read(ref _aircraftReadyAfter);
         lock (_telemetry)
         {
             for (int i = 0; i < TelemetryFieldCount; i++)
             {
                 f[i] = _telemetry[i];
-                if (i != FieldThrottleLever && i != FieldAutothrottle)
+                if (i != FieldThrottleLever && i != FieldAutothrottle && i != FieldFlapsCount)
                     complete &= _telemetryTimes[i] != 0 && _clock() - _telemetryTimes[i] < 1500;
             }
         }
@@ -540,19 +574,47 @@ public sealed class SimConnectOutput : ISimOutput
             LinkQuality: 100,
             ThrottlePos: selected == 0 ? (float)Math.Clamp(f[FieldThrottleLever], 0.0, 1.0) : engine.Left,
             SpoilersPos: (float)Math.Clamp(f[FieldSpoilers], 0.0, 1.0),
-            AutothrottleOn: selected == 0 ? f[FieldAutothrottle] > 0.5 : engine.Autothrust,
+            AutothrottleOn: selected is AircraftProfile.Asobo or AircraftProfile.Generic ? f[FieldAutothrottle] > 0.5 : engine.Autothrust,
             SystemFlags: (byte)((complete ? 1 : 0)
                 | Protocol.SystemApDisconnectSupported
                 | (f[12] > .5 ? 2 : 0) | (f[13] > .5 ? 4 : 0)),
-            Aircraft: selected, EngineFlags: IsConnected || _eventSink != null ? engine.Flags : (byte)0,
-            ThrottlePos2: engine.Right, N1Left: engine.N1Left, N1Right: engine.N1Right, EngineAgeMs: engine.Age);
+            Aircraft: selected, EngineFlags: selected != AircraftProfile.Generic && (IsConnected || _eventSink != null) ? engine.Flags : (byte)0,
+            ThrottlePos2: engine.Right, N1Left: engine.N1Left, N1Right: engine.N1Right, EngineAgeMs: engine.Age,
+            FlapsCount: selected == AircraftProfile.Generic ? (byte)ReadFlapsCount() : (byte)5);
+    }
+
+    private int ReadFlapsCount()
+    {
+        lock (_telemetry)
+        {
+            double count = _telemetry[FieldFlapsCount];
+            return _telemetryTimes[FieldFlapsCount] != 0 && _clock() - _telemetryTimes[FieldFlapsCount] < 1500 &&
+                double.IsFinite(count) && count >= 2 && count <= 64 && count == Math.Truncate(count) ? (int)count : 0;
+        }
+    }
+
+    internal void ResetForAircraftLoad()
+    {
+        // 新飞机已加载，不能把上一架的反推释放轴值或未完成命令写入新飞机。
+        lock (_stateLock) { _hasState = false; }
+        lock (_telemetry) { Array.Clear(_telemetry); Array.Clear(_telemetryTimes); }
+        _requireThrottleRelease = true;
+        _inReverse = false; _customReverse = false; _braking = false;
+        _yokeWriting = false; _rudderWriting = false; _apDisconnectActive = false; _lastButtons = 0;
+        Interlocked.Exchange(ref _aircraftReadyAfter, _clock() + 500);
     }
 
     private void OnDispatch(IntPtr pData, uint cbData, IntPtr pContext)
     {
         if (pData == IntPtr.Zero || cbData < 12) return;
         uint messageId = (uint)Marshal.ReadInt32(pData, SimConnectApi.RecvOffsetId);
-        if (_aircraftTelemetry.Dispatch(pData, cbData, messageId)) return;
+        if (_aircraftTelemetry.Dispatch(pData, cbData, messageId))
+        {
+            if (messageId == SimConnectApi.RECV_ID_EVENT_FILENAME && cbData >= 284 &&
+                (uint)Marshal.ReadInt32(pData, 16) == AircraftTelemetry.LoadedEvent)
+                ResetForAircraftLoad();
+            return;
+        }
         if (messageId == SimConnectApi.RECV_ID_QUIT)
         {
             SimConnectApi.SimConnect_Close(_handle);

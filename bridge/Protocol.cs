@@ -15,16 +15,16 @@ public static class Protocol
 {
     public const ushort Magic = 0xA1C0;
 
-    /// <summary>协议五：机模选择、双杆、双发 N1 及独立反馈有效性。</summary>
-    public const byte Version = 5;
+    /// <summary>协议七：追加实际襟翼档位数，通用机模使用编号三。</summary>
+    public const byte Version = 7;
     /// <summary>状态包按键 bit6：专用自动驾驶断开请求。</summary>
     public const ushort ButtonApDisconnect = 0x40;
     /// <summary>遥测状态 bit3：支持专用自动驾驶断开请求。</summary>
     public const byte SystemApDisconnectSupported = 0x08;
     public const int Port = 9000;
 
-    public const int StateSize = 26;
-    public const int TelemetrySize = 63;
+    public const int StateSize = 38;
+    public const int TelemetrySize = 80;
     public const int HandshakeSize = 6;
 
     // 状态包 flags 位
@@ -33,6 +33,8 @@ public static class Protocol
 
     /// <summary>手机接管推力或正在交还 CL；正推力松手仍保持。</summary>
     public const byte FlagThrottleEngaged = 0x04;
+    public const byte FlagYokeEnabled = 0x20;
+    public const byte FlagRelease = 0x40;
 
     // 握手包 kind
     public const byte KindDiscover = 1;
@@ -50,7 +52,11 @@ public static class Protocol
         short Throttle,
         ushort Buttons,
         ushort Aux,
-        int TimestampMs)
+        int TimestampMs,
+        int Session = 0,
+        ushort SampleAgeMs = 0,
+        ushort ControlAgeMs = 0,
+        int RequestId = 0)
     {
         public bool Calibrated => (Flags & FlagCalibrated) != 0;
 
@@ -90,7 +96,12 @@ public static class Protocol
         float ThrottlePos2 = 0,
         float N1Left = 0,
         float N1Right = 0,
-        ushort EngineAgeMs = ushort.MaxValue);
+        ushort EngineAgeMs = ushort.MaxValue,
+        int AckSession = 0,
+        int AckSeq = 0,
+        int EchoTimestampMs = 0,
+        int AckRequestId = 0,
+        byte FlapsCount = 0);
 
     // ---------------- 状态包 ----------------
 
@@ -109,8 +120,12 @@ public static class Protocol
         BinaryPrimitives.WriteUInt16LittleEndian(dst.Slice(16, 2), s.Buttons);
         BinaryPrimitives.WriteUInt16LittleEndian(dst.Slice(18, 2), s.Aux);
         BinaryPrimitives.WriteInt32LittleEndian(dst.Slice(20, 4), s.TimestampMs);
+        BinaryPrimitives.WriteInt32LittleEndian(dst.Slice(24, 4), s.Session);
+        BinaryPrimitives.WriteUInt16LittleEndian(dst.Slice(28, 2), s.SampleAgeMs);
+        BinaryPrimitives.WriteUInt16LittleEndian(dst.Slice(30, 2), s.ControlAgeMs);
+        BinaryPrimitives.WriteInt32LittleEndian(dst.Slice(32, 4), s.RequestId);
         BinaryPrimitives.WriteUInt16LittleEndian(
-            dst.Slice(24, 2), Crc16(dst[..24]));
+            dst.Slice(36, 2), Crc16(dst[..36]));
 
         return StateSize;
     }
@@ -138,7 +153,11 @@ public static class Protocol
             Throttle: BinaryPrimitives.ReadInt16LittleEndian(src.Slice(14, 2)),
             Buttons: BinaryPrimitives.ReadUInt16LittleEndian(src.Slice(16, 2)),
             Aux: BinaryPrimitives.ReadUInt16LittleEndian(src.Slice(18, 2)),
-            TimestampMs: BinaryPrimitives.ReadInt32LittleEndian(src.Slice(20, 4)));
+            TimestampMs: BinaryPrimitives.ReadInt32LittleEndian(src.Slice(20, 4)),
+            Session: BinaryPrimitives.ReadInt32LittleEndian(src.Slice(24, 4)),
+            SampleAgeMs: BinaryPrimitives.ReadUInt16LittleEndian(src.Slice(28, 2)),
+            ControlAgeMs: BinaryPrimitives.ReadUInt16LittleEndian(src.Slice(30, 2)),
+            RequestId: BinaryPrimitives.ReadInt32LittleEndian(src.Slice(32, 4)));
 
         return true;
     }
@@ -172,8 +191,13 @@ public static class Protocol
         BinaryPrimitives.WriteSingleLittleEndian(dst.Slice(51, 4), t.N1Left);
         BinaryPrimitives.WriteSingleLittleEndian(dst.Slice(55, 4), t.N1Right);
         BinaryPrimitives.WriteUInt16LittleEndian(dst.Slice(59, 2), t.EngineAgeMs);
+        BinaryPrimitives.WriteInt32LittleEndian(dst.Slice(61, 4), t.AckSession);
+        BinaryPrimitives.WriteInt32LittleEndian(dst.Slice(65, 4), t.AckSeq);
+        BinaryPrimitives.WriteInt32LittleEndian(dst.Slice(69, 4), t.EchoTimestampMs);
+        BinaryPrimitives.WriteInt32LittleEndian(dst.Slice(73, 4), t.AckRequestId);
+        dst[77] = t.FlapsCount;
         BinaryPrimitives.WriteUInt16LittleEndian(
-            dst.Slice(61, 2), Crc16(dst[..61]));
+            dst.Slice(78, 2), Crc16(dst[..78]));
 
         return TelemetrySize;
     }
@@ -208,7 +232,12 @@ public static class Protocol
             ThrottlePos2: BinaryPrimitives.ReadSingleLittleEndian(src.Slice(47, 4)),
             N1Left: BinaryPrimitives.ReadSingleLittleEndian(src.Slice(51, 4)),
             N1Right: BinaryPrimitives.ReadSingleLittleEndian(src.Slice(55, 4)),
-            EngineAgeMs: BinaryPrimitives.ReadUInt16LittleEndian(src.Slice(59, 2)));
+            EngineAgeMs: BinaryPrimitives.ReadUInt16LittleEndian(src.Slice(59, 2)),
+            AckSession: BinaryPrimitives.ReadInt32LittleEndian(src.Slice(61, 4)),
+            AckSeq: BinaryPrimitives.ReadInt32LittleEndian(src.Slice(65, 4)),
+            EchoTimestampMs: BinaryPrimitives.ReadInt32LittleEndian(src.Slice(69, 4)),
+            AckRequestId: BinaryPrimitives.ReadInt32LittleEndian(src.Slice(73, 4)),
+            FlapsCount: src[77]);
 
         return true;
     }

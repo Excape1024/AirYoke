@@ -16,8 +16,8 @@ object Protocol {
     /** 包魔数，用来在混杂的 UDP 流量里识别自己的包。 */
     const val MAGIC = 0xA1C0
 
-    /** 协议五：机模选择、双杆、双发 N1 及独立反馈有效性。 */
-    const val VERSION = 5
+    /** 协议七：追加实际襟翼档位数，通用机模使用编号三。 */
+    const val VERSION = 7
 
     /** 状态包按键 bit6：只断开自动驾驶，绝不切换为接通。 */
     const val BUTTON_AP_DISCONNECT = 0x40
@@ -28,10 +28,10 @@ object Protocol {
     const val PORT = 9000
 
     /** 手机 → PC 的状态包长度。 */
-    const val STATE_SIZE = 26
+    const val STATE_SIZE = 38
 
     /** PC → 手机 的遥测包长度。 */
-    const val TELEMETRY_SIZE = 63
+    const val TELEMETRY_SIZE = 80
     const val ENGINE_LEVERS_VALID = 1
     const val ENGINE_N1_VALID = 2
     const val ENGINE_CONTROL_READY = 4
@@ -46,6 +46,8 @@ object Protocol {
 
     /** 手机接管正推力或正在发送交还 CL 目标；与手指是否按住分开。 */
     const val FLAG_THROTTLE_ENGAGED = 0x04
+    const val FLAG_YOKE_ENABLED = 0x20
+    const val FLAG_RELEASE = 0x40
 
     /** 轴量的满量程。 */
     const val AXIS_MAX = 32767f
@@ -106,6 +108,10 @@ object Protocol {
         val buttons: Int,
         val aux: Int,
         val timestampMs: Int,
+        val session: Int = 0,
+        val sampleAgeMs: Int = 0,
+        val controlAgeMs: Int = 0,
+        val requestId: Int = 0,
     ) {
         /** 已完成校准。未校准时桥接程序拒绝输出，避免飞机乱动。 */
         val calibrated: Boolean get() = (flags and FLAG_CALIBRATED) != 0
@@ -133,6 +139,10 @@ object Protocol {
         i = putU16(out, i, state.buttons)
         i = putU16(out, i, state.aux)
         i = putI32(out, i, state.timestampMs)
+        i = putI32(out, i, state.session)
+        i = putU16(out, i, state.sampleAgeMs)
+        i = putU16(out, i, state.controlAgeMs)
+        i = putI32(out, i, state.requestId)
         val crc = crc16(out, offset, i - offset)
         i = putU16(out, i, crc)
         return i - offset
@@ -160,9 +170,14 @@ object Protocol {
         val throttle = readI16(buf, i); i += 2
         val buttons = readU16(buf, i); i += 2
         val aux = readU16(buf, i); i += 2
-        val timestampMs = readI32(buf, i)
+        val timestampMs = readI32(buf, i); i += 4
+        val session = readI32(buf, i); i += 4
+        val sampleAgeMs = readU16(buf, i); i += 2
+        val controlAgeMs = readU16(buf, i); i += 2
+        val requestId = readI32(buf, i)
 
-        return State(seq, flags, elevator, aileron, rudder, throttle, buttons, aux, timestampMs)
+        return State(seq, flags, elevator, aileron, rudder, throttle, buttons, aux, timestampMs,
+            session, sampleAgeMs, controlAgeMs, requestId)
     }
 
     // ================= 遥测包（PC → 手机） =================
@@ -194,6 +209,11 @@ object Protocol {
         val n1Left: Float = 0f,
         val n1Right: Float = 0f,
         val engineAgeMs: Int = 65535,
+        val ackSession: Int = 0,
+        val ackSeq: Int = 0,
+        val echoTimestampMs: Int = 0,
+        val ackRequestId: Int = 0,
+        val flapsCount: Int = 0,
     )
 
     fun encodeTelemetry(t: Telemetry, out: ByteArray, offset: Int = 0): Int {
@@ -221,6 +241,11 @@ object Protocol {
         i = putF32(out, i, t.n1Left)
         i = putF32(out, i, t.n1Right)
         i = putU16(out, i, t.engineAgeMs)
+        i = putI32(out, i, t.ackSession)
+        i = putI32(out, i, t.ackSeq)
+        i = putI32(out, i, t.echoTimestampMs)
+        i = putI32(out, i, t.ackRequestId)
+        out[i++] = t.flapsCount.toByte()
         val crc = crc16(out, offset, i - offset)
         i = putU16(out, i, crc)
         return i - offset
@@ -255,13 +280,19 @@ object Protocol {
         val throttlePos2 = readF32(buf, i); i += 4
         val n1Left = readF32(buf, i); i += 4
         val n1Right = readF32(buf, i); i += 4
-        val engineAgeMs = readU16(buf, i)
+        val engineAgeMs = readU16(buf, i); i += 2
+        val ackSession = readI32(buf, i); i += 4
+        val ackSeq = readI32(buf, i); i += 4
+        val echoTimestampMs = readI32(buf, i); i += 4
+        val ackRequestId = readI32(buf, i); i += 4
+        val flapsCount = buf[i].toInt() and 0xFF
 
         return Telemetry(
             seq, airspeed, altitude, heading, pitch, bank, verticalSpeed,
             gearDown, flaps, ap, quality, throttlePos, spoilersPos, autothrottleOn,
             buf[offset + 3].toInt() and 0xFF,
             aircraft, engineFlags, throttlePos2, n1Left, n1Right, engineAgeMs,
+            ackSession, ackSeq, echoTimestampMs, ackRequestId, flapsCount,
         )
     }
 

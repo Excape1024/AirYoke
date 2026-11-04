@@ -1,0 +1,142 @@
+<Window x:Class="AirYoke.Bridge.Desktop.MainWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="AirYoke · 飞行桥接" Width="1040" Height="740" MinWidth="880" MinHeight="650"
+ WindowStartupLocation="CenterScreen" Background="#0D131D" Foreground="#EAF0F8"
+ FontFamily="Microsoft YaHei UI" FontSize="13" UseLayoutRounding="True" Closing="WindowClosing">
+ <Window.Resources>
+  <SolidColorBrush x:Key="Muted" Color="#95A5BA"/>
+  <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/></Style>
+  <Style TargetType="Button">
+   <Setter Property="Foreground" Value="#E2EAF5"/><Setter Property="Background" Value="#223047"/>
+   <Setter Property="Padding" Value="18,11"/><Setter Property="Cursor" Value="Hand"/><Setter Property="BorderThickness" Value="0"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    </Border><ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Opacity" Value="0.8"/></Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="#A2CBFF"/><Setter TargetName="Surface" Property="BorderThickness" Value="1"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Surface" Property="Opacity" Value="0.4"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="Card" TargetType="Border">
+   <Setter Property="Background" Value="#151F2D"/><Setter Property="BorderBrush" Value="#263245"/>
+   <Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="12"/><Setter Property="Padding" Value="22"/>
+  </Style>
+  <Style TargetType="CheckBox"><Setter Property="Foreground" Value="#E2EAF5"/><Setter Property="Margin" Value="0,8"/></Style>
+  <Style TargetType="RadioButton"><Setter Property="Foreground" Value="#E2EAF5"/><Setter Property="Margin" Value="0,9"/></Style>
+  <Style TargetType="ProgressBar"><Setter Property="Height" Value="4"/><Setter Property="Background" Value="#273447"/><Setter Property="Foreground" Value="#88BAF5"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Maximum" Value="100"/></Style>
+ </Window.Resources>
+ <Grid Background="#0D131D">
+  <Grid.ColumnDefinitions><ColumnDefinition Width="192"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+  <Border Background="#101925" BorderBrush="#202C3D" BorderThickness="0,0,1,0">
+   <Grid Margin="20,30,20,24">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <StackPanel>
+     <Border Width="42" Height="42" Background="#8BBFFF" CornerRadius="12" HorizontalAlignment="Left" Margin="0,0,0,14">
+      <Path Data="M 8,27 L 18,11 L 24,11 L 34,27 M 14,22 L 28,22" Stroke="#122137" StrokeThickness="3" Stretch="None"/>
+     </Border>
+     <TextBlock Text="AirYoke" FontSize="25" FontWeight="SemiBold"/>
+     <TextBlock Text="让手机，成为操纵盘" FontSize="11" Foreground="{StaticResource Muted}" Margin="0,7,0,34"/>
+     <Button x:Name="OverviewNav" Content="连接总览" Click="OverviewClick" Margin="0,0,0,10" Background="#294363"/>
+     <Button x:Name="SettingsNav" Content="连接与设置" Click="SettingsClick" Margin="0,0,0,10" Background="Transparent"/>
+     <Button x:Name="DiagnosticsNav" Content="诊断与记录" Click="DiagnosticsClick" Background="Transparent"/>
+    </StackPanel>
+    <StackPanel Grid.Row="2">
+     <TextBlock Text="桌面桥接 · 2.0.1" Foreground="#A4B4CA" FontSize="12"/>
+     <TextBlock Text="蓝牙优先 · 有线回退" Foreground="#687C96" FontSize="11" Margin="0,7,0,0"/>
+    </StackPanel>
+   </Grid>
+  </Border>
+  <Grid Grid.Column="1" Margin="32,28,32,22">
+   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+   <Grid Margin="0,0,0,24">
+    <StackPanel><TextBlock x:Name="PageTitle" Text="连接总览" FontSize="26" FontWeight="SemiBold"/>
+     <TextBlock x:Name="PageSubtitle" Text="连接手机，准备你的下一次飞行。" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/></StackPanel>
+    <Border Background="#1B2B3D" CornerRadius="7" Padding="12,7" HorizontalAlignment="Right" VerticalAlignment="Top">
+     <TextBlock x:Name="ModeBadge" Text="本地连接" Foreground="#ACCAEB" FontSize="11"/>
+    </Border>
+   </Grid>
+   <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <Grid>
+     <StackPanel x:Name="OverviewPage">
+      <Border Style="{StaticResource Card}" Background="#17263A" Padding="26" Margin="0,0,0,18">
+       <StackPanel>
+        <TextBlock Text="当前状态" Foreground="#93B1D2" FontSize="12"/>
+        <TextBlock x:Name="HeroStatus" Text="准备连接" FontSize="29" FontWeight="SemiBold" Margin="0,13,0,10"/>
+        <TextBlock x:Name="HeroDetail" Text="在手机中选择已配对电脑，或接入 USB 有线连接。" Foreground="#A8BDD5" LineHeight="22"/>
+        <StackPanel Orientation="Horizontal" Margin="0,24,0,0">
+         <Button x:Name="ConnectButton" Content="启动连接" Click="ConnectClick" Background="#8BBFFF" Foreground="#122137" Margin="0,0,10,0"/>
+         <Button Content="连接设置" Click="SettingsClick" Background="#263D58"/>
+        </StackPanel>
+       </StackPanel>
+      </Border>
+      <Grid Margin="0,0,0,18">
+       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+       <Border Style="{StaticResource Card}">
+        <StackPanel><TextBlock Text="手机连接" Foreground="{StaticResource Muted}" FontSize="12"/>
+         <TextBlock x:Name="PhoneStatus" Text="等待手机" FontSize="20" FontWeight="SemiBold" Margin="0,12,0,8"/>
+         <TextBlock x:Name="PhoneDetail" Text="在手机连接页选择这台电脑" Foreground="{StaticResource Muted}" FontSize="12"/>
+        </StackPanel>
+       </Border>
+       <Border Grid.Column="2" Style="{StaticResource Card}">
+        <StackPanel><TextBlock Text="模拟器" Foreground="{StaticResource Muted}" FontSize="12"/>
+         <TextBlock x:Name="SimStatus" Text="等待 MSFS" FontSize="20" FontWeight="SemiBold" Margin="0,12,0,8"/>
+         <TextBlock x:Name="SimDetail" Text="支持 A320neo V2 / FlyByWire A32NX" Foreground="{StaticResource Muted}" FontSize="12"/>
+        </StackPanel>
+       </Border>
+      </Grid>
+      <Border Style="{StaticResource Card}">
+       <StackPanel>
+        <Grid><TextBlock Text="操纵状态" FontWeight="SemiBold" FontSize="15"/><TextBlock Text="手机输入 · 非飞机舵面回读" HorizontalAlignment="Right" Foreground="{StaticResource Muted}" FontSize="11"/></Grid>
+        <Grid Margin="0,20,0,0">
+         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="24"/><ColumnDefinition/><ColumnDefinition Width="24"/><ColumnDefinition/></Grid.ColumnDefinitions>
+         <StackPanel><TextBlock x:Name="YokeLabel" Text="体感 · 未启用" Foreground="#C5D2E3" Margin="0,0,0,10"/><ProgressBar x:Name="YokeMeter"/></StackPanel>
+         <StackPanel Grid.Column="2"><TextBlock x:Name="ThrottleLabel" Text="推力 · 已交还" Foreground="#C5D2E3" Margin="0,0,0,10"/><ProgressBar x:Name="ThrottleMeter"/></StackPanel>
+         <StackPanel Grid.Column="4"><TextBlock x:Name="FeedbackLabel" Text="反馈 · 等待" Foreground="#C5D2E3" Margin="0,0,0,10"/><ProgressBar x:Name="FeedbackMeter" Foreground="#80C9B5"/></StackPanel>
+        </Grid>
+       </StackPanel>
+      </Border>
+     </StackPanel>
+     <StackPanel x:Name="SettingsPage" Visibility="Collapsed">
+      <Border Style="{StaticResource Card}" Margin="0,0,0,16">
+       <StackPanel>
+        <TextBlock Text="连接方式" FontSize="17" FontWeight="SemiBold" Margin="0,0,0,8"/>
+        <CheckBox x:Name="BluetoothEnabled" Content="允许蓝牙连接"/>
+        <CheckBox x:Name="WiredEnabled" Content="保留 USB 网络共享与 ADB 有线回退"/>
+        <TextBlock Text="首次连接：在系统设置中配对手机与电脑，再在手机应用中选择这台电脑。优先级由手机选择；切换时只允许一个会话操纵。" Foreground="{StaticResource Muted}" LineHeight="22" Margin="0,10,0,16"/>
+        <Button Content="打开 Windows 蓝牙设置" Click="BluetoothSettingsClick" HorizontalAlignment="Left"/>
+        <TextBlock x:Name="BluetoothStatus" Foreground="#9CB9D9" Margin="0,15,0,0"/>
+       </StackPanel>
+      </Border>
+      <Border Style="{StaticResource Card}" Margin="0,0,0,16">
+       <StackPanel>
+        <TextBlock Text="关闭窗口时" FontSize="17" FontWeight="SemiBold" Margin="0,0,0,8"/>
+        <RadioButton x:Name="CloseAsk" GroupName="CloseAction" Content="每次询问"/>
+        <RadioButton x:Name="CloseTray" GroupName="CloseAction" Content="隐藏到系统托盘，保持后台连接"/>
+        <RadioButton x:Name="CloseExit" GroupName="CloseAction" Content="退出程序，释放操纵并停止桥接"/>
+        <TextBlock Text="托盘菜单中的“退出程序”始终真正退出。双击托盘图标可恢复主窗口。" Foreground="{StaticResource Muted}" Margin="0,12,0,0" LineHeight="22"/>
+       </StackPanel>
+      </Border>
+      <StackPanel Orientation="Horizontal"><Button Content="保存设置" Click="SaveSettingsClick" Background="#8BBFFF" Foreground="#122137"/><TextBlock x:Name="SaveHint" Margin="16,12,0,0" Foreground="#8DD1BB"/></StackPanel>
+     </StackPanel>
+     <StackPanel x:Name="DiagnosticsPage" Visibility="Collapsed">
+      <Border Style="{StaticResource Card}" Margin="0,0,0,16">
+       <StackPanel><TextBlock Text="链路诊断" FontSize="17" FontWeight="SemiBold"/>
+        <TextBlock x:Name="Metrics" Foreground="#BACCE1" LineHeight="27" Margin="0,12,0,12"/>
+        <TextBlock Text="输入年龄是电脑收到有效输入后的经过时间，不是端到端延迟。手机连接诊断中的往返时间包含回传调度；最终操纵延迟需真机测量。" Foreground="{StaticResource Muted}" FontSize="12" LineHeight="21"/>
+        <StackPanel Orientation="Horizontal" Margin="0,18,0,0"><Button x:Name="DryRunButton" Content="切换为空转诊断" Click="DryRunClick" Margin="0,0,10,0"/><Button Content="导出诊断记录" Click="ExportClick"/></StackPanel>
+       </StackPanel>
+      </Border>
+      <Border Style="{StaticResource Card}">
+       <StackPanel><TextBlock Text="最近记录" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,12"/>
+        <TextBox x:Name="LogText" Height="210" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="#101924" Foreground="#A8BBD1" BorderThickness="0" Padding="12" FontSize="12"/>
+       </StackPanel>
+      </Border>
+     </StackPanel>
+    </Grid>
+   </ScrollViewer>
+   <TextBlock Grid.Row="2" Text="所有操纵数据在手机与电脑之间传输。" Foreground="#71849C" FontSize="11" Margin="0,18,0,0"/>
+  </Grid>
+ </Grid>
+</Window>

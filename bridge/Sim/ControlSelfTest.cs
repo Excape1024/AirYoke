@@ -55,6 +55,21 @@ internal static class ControlSelfTest
             var telemetryPacket = new byte[Protocol.TelemetrySize];
             Protocol.EncodeTelemetry(telemetry, telemetryPacket);
             Require(Protocol.TryDecodeTelemetry(telemetryPacket, out var telemetryBack) && telemetryBack.Equals(telemetry), "能力位遥测往返失败");
+            // 协议六关闭体感只归零一次，持续释放不得反复争抢其他控制器。
+            var active = new Protocol.State(100, Protocol.FlagCalibrated | Protocol.FlagYokeEnabled,
+                10000, 12000, 5000, 0, 0, 0, 0, 123);
+            events.Clear(); output.Apply(active); output.TestTick();
+            Require(events.Any(e => e.Id == 1 && e.Data != 0) && events.Any(e => e.Id == 2 && e.Data != 0), "体感启用未输出轴量");
+            events.Clear(); output.Apply(active with { Flags = Protocol.FlagCalibrated, Rudder = 0 }); output.TestTick();
+            Require(Has(1, 0) && Has(2, 0) && Has(3, 0), "关闭体感与方向舵未归零");
+            events.Clear(); output.TestTick();
+            Require(!events.Any(e => e.Id is 1 or 2 or 3), "关闭后仍持续写轴");
+            output.Apply(active); output.TestTick(); events.Clear();
+            var release = active with { Seq = 101, Flags = Protocol.FlagRelease };
+            output.Apply(release); output.TestTick();
+            Require(Has(1, 0) && Has(2, 0) && Has(3, 0), "主动释放未归零");
+            events.Clear(); output.Apply(release with { Seq = 102 }); output.TestTick();
+            Require(events.Count == 0, "重复释放不能继续争抢操纵轴");
             return true;
         }
         catch (InvalidOperationException ex) { Console.Error.WriteLine(ex.Message); return false; }

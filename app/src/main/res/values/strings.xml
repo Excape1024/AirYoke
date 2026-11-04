@@ -8,6 +8,7 @@
     <string name="throttle_released">推力 · 交还</string>
     <string name="calibrate">校准</string>
     <string name="settings">设置</string>
+    <string name="connection">连接</string>
     <string name="spoilers_armed">预位 · 开</string>
     <string name="spoilers_disarmed">预位</string>
     <string name="brake">刹车</string>
@@ -19,4 +20,14 @@
     <string name="ap_disconnect_upgrade">断开自动驾驶\n请更新桥接</string>
     <string name="parking_on">驻车 · 开</string>
     <string name="parking_off">驻车</string>
+    <string name="status_connected">● 已连接</string>
+    <string name="status_calibrate">● 已连接 · 请校准</string>
+    <string name="status_wait_simulator">等待模拟器</string>
+    <string name="status_wait_computer">等待电脑连接</string>
+    <string name="status_check_aircraft">请核对机模</string>
+    <string name="status_wait_throttle">等待油门反馈</string>
+    <string name="status_wait_engine">等待发动机反馈</string>
+    <string name="status_reverse_unavailable">反推未就绪</string>
+    <string name="axis_sensitivity">灵敏度：低 → 高 · %1$d° 满舵</string>
+    <string name="axis_curve">响应曲线：线性 → 柔和 · %1$d%%</string>
 </resources>

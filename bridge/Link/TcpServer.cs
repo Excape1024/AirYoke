@@ -66,6 +66,8 @@ public sealed class TcpServer : IDisposable
 
                 // 手机侧每 10ms 一帧，Nagle 会把小包攒起来一起发，造成明显的延迟抖动
                 client.NoDelay = true;
+                client.SendTimeout = 200;
+                client.ReceiveTimeout = 3000;
 
                 // 只保留最新一条连接：重连时旧连接必然已失效，留着只会产生僵尸流
                 CloseClient();
@@ -94,8 +96,7 @@ public sealed class TcpServer : IDisposable
 
         // 定长累积缓冲。用裸数组而不是 List<byte>：List 每切一个包都要
         // ToArray() 复制整段未消费数据，在 100Hz 下是白白的内存流量。
-        var pending = new byte[Protocol.StateSize * PendingFrames];
-        int pendingCount = 0;
+        var decoder = new StateStreamDecoder();
 
         try
         {
@@ -106,42 +107,10 @@ public sealed class TcpServer : IDisposable
 
                 LastReceiveUtc = DateTime.UtcNow;
 
-                // 缓冲满说明对端发了我们解不出的东西或严重滞后。
-                // 丢掉最旧的、保住最新的 —— 操纵数据只有最新一帧有意义。
-                if (pendingCount + read > pending.Length)
+                decoder.Feed(buffer.AsSpan(0, read), state =>
                 {
-                    int keep = Math.Min(pendingCount, Protocol.StateSize - 1);
-                    Array.Copy(pending, pendingCount - keep, pending, 0, keep);
-                    pendingCount = keep;
-                }
-
-                Buffer.BlockCopy(buffer, 0, pending, pendingCount, read);
-                pendingCount += read;
-
-                // TCP 是字节流，没有消息边界，得自己按定长把包切出来
-                int offset = 0;
-                while (pendingCount - offset >= Protocol.StateSize)
-                {
-                    if (Protocol.TryDecodeState(
-                            new ReadOnlySpan<byte>(pending, offset, Protocol.StateSize),
-                            out var state))
-                    {
-                        _onState(state);
-                    }
-                    // 解不出来说明流已经错位。丢掉一个包的宽度继续往前找对齐点，
-                    // 而不是整段清空 —— 后者会在噪声下反复丢光所有数据。
-                    offset += Protocol.StateSize;
-                }
-
-                // 把没消费完的尾巴挪回开头
-                if (offset > 0)
-                {
-                    pendingCount -= offset;
-                    if (pendingCount > 0)
-                    {
-                        Array.Copy(pending, offset, pending, 0, pendingCount);
-                    }
-                }
+                    if (ReferenceEquals(_client, client)) _onState(state);
+                });
             }
         }
         catch (Exception e)
