@@ -38,6 +38,7 @@ public static class Program
     public static async Task<int> Main(string[] args)
     {
         if (args.Contains("--linktest")) return await LinkIntegrationTest.Run();
+        if (args.Contains("--locationtest")) return SimConnectLocationTest.Run();
         if (args.Contains("--bluetooth-smoke"))
         {
             using var bluetooth = new BluetoothServer(_ => { }, Console.WriteLine);
@@ -128,14 +129,19 @@ public static class Program
         // 连通性探针：只验证 SimConnect 这条链路，不启动手机侧
         if (args.Contains("--simtest"))
         {
-            Console.OutputEncoding = Encoding.UTF8;
+            // 图形程序经管道诊断时没有控制台句柄，直接为重定向流指定编码。
+            var utf8 = new UTF8Encoding(false);
+            if (Console.IsOutputRedirected)
+                Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true });
+            if (Console.IsErrorRedirected)
+                Console.SetError(new StreamWriter(Console.OpenStandardError(), utf8) { AutoFlush = true });
             using var probeCts = new CancellationTokenSource();
             Console.CancelKeyPress += (_, e) =>
             {
                 e.Cancel = true;
                 probeCts.Cancel();
             };
-            return await SimConnectProbe.RunAsync(probeCts.Token).ConfigureAwait(false);
+            return await SimConnectProbe.RunAsync(probeCts.Token, args.Contains("--once")).ConfigureAwait(false);
         }
 
         Console.OutputEncoding = Encoding.UTF8;
@@ -428,6 +434,8 @@ public static class Program
               -h, --help    显示本帮助
 
               --selftest   仅运行协议自检
+              --simtest --once   检查模拟器连接，收到 OPEN 回执后退出
+              --locationtest   检查自定义安装路径和无效动态库的处理
               --linktest   本机空转通信集成测试，运行前退出其他桥接实例
               --bluetooth-smoke   检查本机蓝牙服务注册
               --dry-run    仅验证手机链路，不连接模拟器

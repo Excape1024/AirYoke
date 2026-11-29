@@ -5,7 +5,7 @@ namespace AirYoke.Bridge.Sim;
 /// <summary>
 /// 通过 SimConnect 把手机发来的操纵量送进模拟器。
 ///
-/// ## 事件名与方向都是实测的，不是查文档
+/// ## 既有操纵轴的事件名与方向实测
 ///
 /// 见 <see cref="AxisSignProbe"/>。实测结论（在 F/A-18E 与 A320neo 上均验证）：
 ///
@@ -15,6 +15,8 @@ namespace AirYoke.Bridge.Sim;
 /// | 升降舵 | `AXIS_ELEVATOR_SET` | 反号，需取负 |
 /// | 方向舵 | `AXIS_RUDDER_SET` | 反号，需取负 |
 /// | 油门 | `AXIS_THROTTLE_SET` | 同号 |
+///
+/// 新增前轮轴 `AXIS_STEERING_SET` 按 SDK 定义同号输出，游戏内响应仍需地面验收。
 ///
 /// 注意 `AXIS_AILERON_SET`（单数）是**无效的**，必须用 `AXIS_AILERONS_SET`（复数）。
 ///
@@ -52,6 +54,7 @@ public sealed class SimConnectOutput : ISimOutput
     private const uint EvApDisconnect = 28;
     private const uint EvThrottle1 = 30, EvThrottle2 = 31;
     private const uint EvFlapsSet = 32;
+    private const uint EvSteering = 33;
     private readonly AircraftTelemetry _aircraftTelemetry;
     private byte _activeAircraft;
     private bool _requireThrottleRelease;
@@ -107,6 +110,7 @@ public sealed class SimConnectOutput : ISimOutput
     private bool _braking;
     private bool _yokeWriting;
     private bool _rudderWriting;
+    private bool _steeringWriting;
     private long _lastAuxMs;
     private ushort _lastButtons;
     private bool _apDisconnectActive;
@@ -163,8 +167,7 @@ public sealed class SimConnectOutput : ISimOutput
 
         if (!SimConnectApi.EnsureLoaded())
         {
-            _log("未找到 SimConnect.dll —— 手机数据将不会驱动飞机。" +
-                 "它随模拟器一起安装；若模拟器装在非常规位置，可把该 DLL 拷到本程序目录。");
+            _log(SimConnectApi.LoadError);
             return false;
         }
 
@@ -175,7 +178,7 @@ public sealed class SimConnectOutput : ISimOutput
 
         if (!SimConnectApi.Succeeded(hr))
         {
-            _log($"连接模拟器失败，HRESULT=0x{hr:X8}（模拟器没运行，或还在加载主界面）");
+            _log($"已加载 {SimConnectApi.ResolvedPath}，等待模拟器接受连接（HRESULT=0x{hr:X8}）。");
             return false;
         }
 
@@ -197,6 +200,7 @@ public sealed class SimConnectOutput : ISimOutput
         Map(EvAileron, "AXIS_AILERONS_SET");
         Map(EvElevator, "AXIS_ELEVATOR_SET");
         Map(EvRudder, "AXIS_RUDDER_SET");
+        Map(EvSteering, "AXIS_STEERING_SET");
         Map(EvThrottle, "AXIS_THROTTLE_SET");
         Map(EvThrottle1, "THROTTLE1_AXIS_SET_EX1");
         Map(EvThrottle2, "THROTTLE2_AXIS_SET_EX1");
@@ -346,6 +350,11 @@ public sealed class SimConnectOutput : ISimOutput
         if (rudderWriting || _rudderWriting) SendAxis(EvRudder, rudderWriting ? -state.RudderNorm : 0);
         _rudderWriting = rudderWriting;
 
+        // 通用机型可能使用独立前轮轴。该轴正值向右，与手机同号，不能沿用方向舵的反号。
+        bool steeringWriting = state.Aircraft == AircraftProfile.Generic && rudderWriting;
+        if (steeringWriting || _steeringWriting) SendSteering(steeringWriting ? state.RudderNorm : 0);
+        _steeringWriting = steeringWriting;
+
         if (_activeAircraft != state.Aircraft)
         {
             ReleaseCustomReverse();
@@ -434,6 +443,8 @@ public sealed class SimConnectOutput : ISimOutput
         }
         if (_yokeWriting) { SendAxis(EvAileron, 0); SendAxis(EvElevator, 0); }
         if (_rudderWriting) SendAxis(EvRudder, 0);
+        if (_steeringWriting) SendSteering(0);
+        _steeringWriting = false;
         _yokeWriting = false; _rudderWriting = false;
     }
 
@@ -508,6 +519,12 @@ public sealed class SimConnectOutput : ISimOutput
     {
         uint data = (uint)(int)Math.Clamp(normalized * AxisFullScale, -AxisFullScale, AxisFullScale);
         Transmit(eventId, data);
+    }
+
+    private void SendSteering(float normalized)
+    {
+        // SDK 定义前轮轴为 ±16384；不更改机内前轮转向启用状态或转角限制。
+        Transmit(EvSteering, unchecked((uint)(int)(Math.Clamp(normalized, -1f, 1f) * 16384f)));
     }
 
     /// <summary>
@@ -600,6 +617,7 @@ public sealed class SimConnectOutput : ISimOutput
         lock (_telemetry) { Array.Clear(_telemetry); Array.Clear(_telemetryTimes); }
         _requireThrottleRelease = true;
         _inReverse = false; _customReverse = false; _braking = false;
+        _steeringWriting = false;
         _yokeWriting = false; _rudderWriting = false; _apDisconnectActive = false; _lastButtons = 0;
         Interlocked.Exchange(ref _aircraftReadyAfter, _clock() + 500);
     }
@@ -621,6 +639,7 @@ public sealed class SimConnectOutput : ISimOutput
             _handle = IntPtr.Zero;
             lock (_stateLock) _hasState = false;
             _inReverse = false; _braking = false;
+            _steeringWriting = false;
             _customReverse = false; _requireThrottleRelease = true;
             _aircraftTelemetry.Reset();
             _log("模拟器已退出，等待重新连接。");

@@ -55,10 +55,12 @@ AirYoke 将安卓手机变成微软模拟飞行的蓝牙体感操纵器，并保
 Windows 10/11 x64、Android 13+、MSFS 2020。蓝牙模式需要电脑蓝牙适配器；有线回退需要数据线。
 
 1. 下载并安装 [AirYoke 2.1 安卓安装包](https://github.com/Excape1024/AirYoke/releases/download/v2.1/AirYoke-v2.1.apk)。
-2. 下载并解压 [Windows x64 桥接 2.0.1](https://github.com/Excape1024/AirYoke/releases/download/v2.1/AirYoke-v2.0.1-Windows-x64.zip)，在系统中配对手机和电脑。已有 2.0.1 桥接可继续使用。
-3. 启动 `AirYoke.Bridge.exe`，再打开手机应用并选择实际机模。
+2. 下载 Windows x64 便携桥接，将整个压缩包解压到桌面、其他盘或任意普通文件夹，再在系统中配对手机和电脑。[下载便携桥接](https://github.com/Excape1024/AirYoke/releases/download/v2.1/AirYoke-v2.0.1-portable-Windows-x64.zip)
+3. 启动解压目录中的 `AirYoke.Bridge.exe`，再打开手机应用并选择实际机模。便携版会自动查找本机 MSFS 2020。更换位置时先退出桥接，移动整个文件夹，再从新位置启动。
 4. 手机点击“连接”，允许附近设备权限并选择电脑；自然握持手机，点击“校准”。
-5. 更换机模或握持配置后重新校准，再恢复操纵。安装包校验值见 [SHA256SUMS.txt](https://github.com/Excape1024/AirYoke/releases/download/v2.1/SHA256SUMS.txt)。
+5. 更换机模或握持配置后重新校准，再恢复操纵。
+
+便携 ZIP 的 SHA-256 为 `c40052fa378da593db8625b04f801c693fb369b6b7c9df8c0906067a2e0e82fb`。手机 APK 和原版桥接的校验值见 [SHA256SUMS.txt](https://github.com/Excape1024/AirYoke/releases/download/v2.1/SHA256SUMS.txt)。
 
 详见 [使用教程](docs/使用教程.md)、[开发指南](docs/开发指南.md)和 [2.1 更新说明](更新说明-2.1.md)。
 

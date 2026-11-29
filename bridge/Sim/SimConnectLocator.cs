@@ -1,111 +1,128 @@
+using Microsoft.Win32;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Security;
 using System.Text.RegularExpressions;
 
 namespace AirYoke.Bridge.Sim;
 
-/// <summary>
-/// 找到 <c>SimConnect.dll</c>（原生 C API）。
-///
-/// 这个 DLL **随模拟器一起安装**，不需要单独装 SDK，也不需要随本程序分发 ——
-/// 微软的运行时组件由模拟器自己带。所以这里只负责定位，不做拷贝。
-///
-/// 定位顺序（从最可靠到最兜底）：
-///  1. 本程序目录旁边（万一用户手动拷了一份）
-///  2. 模拟器自己记录的安装路径 —— `UserCfg.opt` 里的 `InstalledPackagesPath`
-///  3. 常见盘符下的包目录
-/// </summary>
-public static class SimConnectLocator
+/// <summary>从本机 MSFS 2020 的安装记录定位原生库，所有候选都是绝对路径。</summary>
+internal static class SimConnectLocator
 {
-    private const string DllName = "SimConnect.dll";
+    private const string PackageFamily = "Microsoft.FlightSimulator_8wekyb3d8bbwe";
+    private const string StorePackages = @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+    private const string SteamUninstall = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Steam App 1250410";
 
-    private static string? _cached;
-
-    /// <summary>找到的完整路径；找不到返回 null。</summary>
-    public static string? Find()
+    internal static IEnumerable<string> Candidates(Action<string> report)
     {
-        if (_cached is not null && File.Exists(_cached)) return _cached;
+        var roots = InstallDirectories(report)
+            .Where(path => !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path))
+            .Distinct(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var candidate in Candidates())
+        foreach (var root in roots)
         {
-            try
+            yield return Path.Combine(root!, SimConnectApi.DllName);
+            yield return Path.Combine(root!, "Content", SimConnectApi.DllName);
+        }
+    }
+
+    private static IEnumerable<string?> InstallDirectories(Action<string> report)
+    {
+        foreach (var process in Process.GetProcessesByName("FlightSimulator"))
+        {
+            using (process)
             {
-                if (File.Exists(candidate))
+                var file = ReadOptional(() => process.MainModule?.FileName, report);
+                if (file != null) yield return Path.GetDirectoryName(file);
+            }
+        }
+
+        // 商店注册项记录程序目录；UserCfg.opt 记录的可能只是另一个盘上的机模包。
+        using (var packages = ReadOptional(() => Registry.CurrentUser.OpenSubKey(StorePackages), report))
+        {
+            foreach (var name in ReadOptional(() => packages?.GetSubKeyNames(), report) ?? [])
+            {
+                if (!name.StartsWith("Microsoft.FlightSimulator_", StringComparison.OrdinalIgnoreCase) ||
+                    !name.EndsWith("__8wekyb3d8bbwe", StringComparison.OrdinalIgnoreCase)) continue;
+                using var package = ReadOptional(() => packages!.OpenSubKey(name), report);
+                yield return ReadOptional(() => package?.GetValue("PackageRootFolder") as string, report);
+            }
+        }
+
+        yield return ReadOptional(() => Registry.GetValue(@"HKEY_LOCAL_MACHINE\" + SteamUninstall, "InstallLocation", null) as string, report);
+        var steam = ReadOptional(() => Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string, report);
+        if (!string.IsNullOrEmpty(steam) && Path.IsPathFullyQualified(steam))
+        {
+            foreach (var dir in SteamInstallDirectories(steam, report)) yield return dir;
+        }
+
+        yield return AppContext.BaseDirectory;
+        yield return Path.Combine(AppContext.BaseDirectory, "SimConnect");
+
+        string[] configs = [
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft Flight Simulator", "UserCfg.opt"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages", PackageFamily, "LocalCache", "UserCfg.opt")
+        ];
+        foreach (var cfg in configs)
+        {
+            foreach (var line in ReadLines(cfg, report))
+            {
+                var match = Regex.Match(line, """^\s*InstalledPackagesPath\s+"([^"]+)"\s*$""", RegexOptions.IgnoreCase);
+                if (match.Success) yield return match.Groups[1].Value;
+            }
+        }
+
+        // 兼容旧 Xbox 安装布局，仅检查本地固定盘的一级目录。
+        foreach (var drive in DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed))
+        {
+            foreach (var folder in new[] { "XboxGames", "xbox", "" })
+            {
+                var root = Path.Combine(drive.Name, folder);
+                if (!Directory.Exists(root)) continue;
+                foreach (var dir in ReadOptional(() => Directory.GetDirectories(root, "Microsoft Flight Simulator*"), report) ?? [])
                 {
-                    _cached = candidate;
-                    return candidate;
+                    // 排除同前缀的 2024 版及数字所有权包。
+                    if (Regex.IsMatch(Path.GetFileName(dir), @"^Microsoft Flight Simulator(?:_\d+)?$", RegexOptions.IgnoreCase))
+                        yield return dir;
                 }
             }
-            catch
-            {
-                // 非法路径项，跳过
-            }
         }
-        return null;
     }
 
-    private static IEnumerable<string> Candidates()
+    internal static IEnumerable<string> SteamInstallDirectories(string steam, Action<string> report)
     {
-        // 1) 本程序旁边
-        yield return Path.Combine(AppContext.BaseDirectory, DllName);
-        yield return Path.Combine(AppContext.BaseDirectory, "SimConnect", DllName);
-
-        // 2) 模拟器自己记录的包路径
-        var packagesPath = ReadInstalledPackagesPath();
-        if (!string.IsNullOrWhiteSpace(packagesPath))
+        var libraries = new[] { steam }.Concat(Values(Path.Combine(steam, "steamapps", "libraryfolders.vdf"), "path", report));
+        foreach (var lib in libraries.Where(Path.IsPathFullyQualified).Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            yield return Path.Combine(packagesPath, "Content", DllName);
-            yield return Path.Combine(packagesPath, DllName);
-        }
-
-        // 3) 常见盘符下的兜底位置
-        foreach (var root in new[] { "D:\\xbox", "C:\\xbox", "D:\\", "C:\\" })
-        {
-            foreach (var dir in SafeEnumerateDirectories(root, "Microsoft Flight Simulator*"))
+            var apps = Path.Combine(lib, "steamapps");
+            foreach (var name in Values(Path.Combine(apps, "appmanifest_1250410.acf"), "installdir", report))
             {
-                yield return Path.Combine(dir, "Content", DllName);
-                yield return Path.Combine(dir, DllName);
+                if (name.Length != 0 && name != "." && name != ".." && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0)
+                    yield return Path.Combine(apps, "common", name);
             }
         }
     }
 
-    /// <summary>
-    /// 从 <c>UserCfg.opt</c> 读模拟器的包安装路径。
-    ///
-    /// 文件里有一行形如 `InstalledPackagesPath "D:\xbox\Microsoft Flight Simulator_1"`，
-    /// 这是模拟器自己写下的权威路径，比自己猜盘符可靠得多。
-    /// </summary>
-    private static string? ReadInstalledPackagesPath()
+    private static IEnumerable<string> Values(string file, string key, Action<string> report)
     {
-        var cfg = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "Microsoft Flight Simulator", "UserCfg.opt");
-
-        try
+        foreach (var line in ReadLines(file, report))
         {
-            if (!File.Exists(cfg)) return null;
-
-            foreach (var line in File.ReadLines(cfg))
-            {
-                var match = Regex.Match(line, @"InstalledPackagesPath\s+""(.+?)""");
-                if (match.Success) return match.Groups[1].Value;
-            }
+            var match = Regex.Match(line, """^\s*"([^"]+)"\s+"([^"]+)"\s*$""");
+            if (match.Success && match.Groups[1].Value.Equals(key, StringComparison.OrdinalIgnoreCase))
+                yield return match.Groups[2].Value.Replace(@"\\", @"\");
         }
-        catch
-        {
-            // 读不到就退回盘符枚举
-        }
-        return null;
     }
 
-    private static IEnumerable<string> SafeEnumerateDirectories(string root, string pattern)
+    private static string[] ReadLines(string file, Action<string> report) =>
+        File.Exists(file) ? ReadOptional(() => File.ReadAllLines(file), report) ?? [] : [];
+
+    private static T? ReadOptional<T>(Func<T?> read, Action<string> report) where T : class
     {
-        try
+        try { return read(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or SecurityException or Win32Exception or InvalidOperationException)
         {
-            if (!Directory.Exists(root)) return Array.Empty<string>();
-            return Directory.GetDirectories(root, pattern, SearchOption.TopDirectoryOnly);
-        }
-        catch
-        {
-            return Array.Empty<string>();
+            report(e.Message);
+            return null;
         }
     }
 }

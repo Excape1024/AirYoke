@@ -15,8 +15,9 @@ public static class SimConnectProbe
     private static SimConnectApi.DispatchProc? _dispatch;
 
     private static int _messageCount;
+    private static bool _opened;
 
-    public static async Task<int> RunAsync(CancellationToken token)
+    public static async Task<int> RunAsync(CancellationToken token, bool once = false)
     {
         Console.WriteLine();
         Console.WriteLine("  SimConnect 连通性探针");
@@ -24,8 +25,7 @@ public static class SimConnectProbe
 
         if (!SimConnectApi.EnsureLoaded())
         {
-            Console.Error.WriteLine("  没找到 SimConnect.dll。");
-            Console.Error.WriteLine("  它随模拟器一起安装；确认模拟器已装好，且 UserCfg.opt 里的路径有效。");
+            Console.Error.WriteLine(SimConnectApi.LoadError);
             return 1;
         }
         Console.WriteLine($"  DLL: {SimConnectApi.ResolvedPath}");
@@ -44,14 +44,17 @@ public static class SimConnectProbe
         }
 
         Console.WriteLine($"  已打开连接，句柄 0x{handle:X}");
-        Console.WriteLine("  轮询中（Ctrl+C 退出）…");
+        Console.WriteLine(once ? "  等待 OPEN 回执（最多 15 秒）…" : "  轮询中（Ctrl+C 退出）…");
         Console.WriteLine();
 
         var lastReport = DateTime.UtcNow;
+        long deadline = Environment.TickCount64 + 15000;
+        _opened = false;
         while (!token.IsCancellationRequested)
         {
             // 无窗口模式下由这里主动把消息泵起来
             SimConnectApi.SimConnect_CallDispatch(handle, _dispatch, IntPtr.Zero);
+            if (once && (_opened || Environment.TickCount64 >= deadline)) break;
 
             if ((DateTime.UtcNow - lastReport).TotalSeconds >= 2)
             {
@@ -71,6 +74,11 @@ public static class SimConnectProbe
 
         SimConnectApi.SimConnect_Close(handle);
         Console.WriteLine("  已关闭连接。");
+        if (once && !_opened)
+        {
+            Console.Error.WriteLine("  未收到模拟器的 OPEN 回执。");
+            return 1;
+        }
         return 0;
     }
 
@@ -85,6 +93,7 @@ public static class SimConnectProbe
         switch (id)
         {
             case SimConnectApi.RECV_ID_OPEN:
+                _opened = true;
                 Console.WriteLine("  ✓ 收到 OPEN —— 与模拟器的会话已建立");
                 break;
 

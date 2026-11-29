@@ -70,6 +70,55 @@ internal static class ControlSelfTest
             Require(Has(1, 0) && Has(2, 0) && Has(3, 0), "主动释放未归零");
             events.Clear(); output.Apply(release with { Seq = 102 }); output.TestTick();
             Require(events.Count == 0, "重复释放不能继续争抢操纵轴");
+            // 前轮轴使用手机方向舵输入，但正负方向与方向舵事件不同。
+            var taxi = active with { Flags = (byte)(Protocol.FlagCalibrated | (AircraftProfile.Generic << 3)),
+                Elevator = 0, Aileron = 0, Rudder = 32767 };
+            events.Clear(); output.Apply(taxi); output.TestTick();
+            Require(Has(33, 16384) && Has(3, unchecked((uint)-16383)), "右转必须同时输出右前轮与原有方向舵");
+            Require(!events.Any(e => e.Id is 1 or 2), "关闭体感仍可使用触控转向，但不能输出体感轴");
+            events.Clear(); output.Apply(taxi with { Rudder = -32767 }); output.TestTick();
+            Require(Has(33, unchecked((uint)-16384)) && Has(3, 16383), "左转前轮轴方向或满量程错误");
+            events.Clear(); output.Apply(taxi with { Rudder = 16384 }); output.TestTick();
+            Require(Has(33, 8192), "前轮转向必须保留连续舵量，不能变成全开全关");
+            events.Clear(); output.Apply(taxi with { Rudder = 0 }); output.TestTick();
+            Require(Has(33, 0) && Has(3, 0), "松手必须让前轮和方向舵同时回中");
+            events.Clear(); output.TestTick();
+            Require(!events.Any(e => e.Id is 3 or 33), "松手回中后不能持续争抢转向轴");
+
+            output.Apply(taxi); output.TestTick(); events.Clear();
+            output.Apply(taxi with { Flags = (byte)(AircraftProfile.Generic << 3) }); output.TestTick();
+            Require(Has(33, 0), "失去校准后必须释放前轮转向");
+            events.Clear(); output.TestTick();
+            Require(!events.Any(e => e.Id == 33), "未校准不能继续输出前轮转向");
+
+            output.Apply(taxi); output.TestTick(); events.Clear(); now += 501; output.TestTick();
+            Require(Has(33, 0) && Has(3, 0), "输入超时必须释放前轮和方向舵");
+            events.Clear(); output.TestTick();
+            Require(events.Count == 0, "超时释放后不能继续输出旧转向");
+            output.Apply(taxi); output.TestTick(); events.Clear();
+            output.Apply(taxi with { Flags = Protocol.FlagRelease }); output.TestTick();
+            Require(Has(33, 0), "主动释放必须让前轮回中");
+            events.Clear(); output.Apply(taxi with { Flags = Protocol.FlagRelease }); output.TestTick();
+            Require(events.Count == 0, "重复主动释放不能持续写入前轮轴");
+
+            foreach (byte profile in new[] { AircraftProfile.Asobo, AircraftProfile.IniBuilds, AircraftProfile.FlyByWire })
+            {
+                output.Apply(taxi); output.TestTick(); events.Clear();
+                var dedicated = taxi with { Flags = (byte)(Protocol.FlagCalibrated | (profile << 3)) };
+                output.Apply(dedicated); output.TestTick();
+                Require(events.Count(e => e.Id == 33) == 1 && Has(33, 0), "退出通用模式必须只释放一次前轮轴");
+                events.Clear(); output.Apply(dedicated); output.TestTick();
+                Require(!events.Any(e => e.Id == 33) && Has(3, unchecked((uint)-16383)), "专用模式不能新增前轮输出或改变方向舵");
+            }
+
+            output.Apply(taxi); output.TestTick(); events.Clear(); output.ResetForAircraftLoad();
+            now += 501; output.TestTick();
+            Require(events.Count == 0, "加载新飞机不能重放旧转向");
+            output.Apply(taxi with { Rudder = 0 }); output.TestTick();
+            Require(!events.Any(e => e.Id == 33), "不能把旧飞机的前轮释放指令写到新飞机");
+            events.Clear(); output.Apply(taxi); output.TestTick();
+            Require(Has(33, 16384), "新飞机收到新的有效输入后应可转向");
+            Console.WriteLine("通用前轮转向、方向、回中、释放及模式隔离自检通过");
             return true;
         }
         catch (InvalidOperationException ex) { Console.Error.WriteLine(ex.Message); return false; }

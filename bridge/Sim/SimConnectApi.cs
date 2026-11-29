@@ -22,11 +22,26 @@ public static class SimConnectApi
 {
     public const string DllName = "SimConnect.dll";
 
-    private static bool _resolverInstalled;
-    private static string? _resolvedPath;
+    private static readonly object LoadLock = new();
+    // 只允许从目标 DLL 同目录和 Windows 系统目录解析它的原生依赖。
+    private const uint LoadLibrarySearchDllLoadDir = 0x100;
+    private const uint LoadLibrarySearchSystem32 = 0x800;
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern IntPtr LoadLibraryExW(string path, IntPtr file, uint flags);
+
+    private static readonly string[] RequiredExports = [
+        nameof(SimConnect_Open), nameof(SimConnect_Close), nameof(SimConnect_CallDispatch),
+        nameof(SimConnect_MapClientEventToSimEvent), nameof(SimConnect_TransmitClientEvent),
+        nameof(SimConnect_AddToDataDefinition), nameof(SimConnect_RequestDataOnSimObject),
+        nameof(SimConnect_SetDataOnSimObject), nameof(SimConnect_RequestSystemState),
+        nameof(SimConnect_SubscribeToSystemEvent), nameof(SimConnect_GetLastSentPacketID),
+        nameof(SimConnect_MapClientDataNameToID), nameof(SimConnect_AddToClientDataDefinition),
+        nameof(SimConnect_RequestClientData), nameof(SimConnect_SetClientData)
+    ];
 
     /// <summary>已找到并绑定的 SimConnect.dll 路径。</summary>
-    public static string? ResolvedPath => _resolvedPath;
+    public static string? ResolvedPath { get; private set; }
+    public static string LoadError { get; private set; } = "";
 
     /// <summary>
     /// 定位并绑定 SimConnect.dll。必须在任何 P/Invoke 之前调用一次。
@@ -34,23 +49,49 @@ public static class SimConnectApi
     /// <returns>成功返回 true；找不到 DLL 返回 false。</returns>
     public static bool EnsureLoaded()
     {
-        if (_resolverInstalled) return _resolvedPath is not null;
-
-        var path = SimConnectLocator.Find();
-        if (path is null) return false;
-
-        _resolvedPath = path;
-
-        // 一个程序集只能设一次解析器；重复设置会抛异常，所以上面用 _resolverInstalled 挡住
-        NativeLibrary.SetDllImportResolver(typeof(SimConnectApi).Assembly, (name, _, _) =>
+        lock (LoadLock)
         {
-            bool wanted = name.Equals(DllName, StringComparison.OrdinalIgnoreCase)
-                          || name.Equals("SimConnect", StringComparison.OrdinalIgnoreCase);
-            return wanted ? NativeLibrary.Load(path) : IntPtr.Zero;
-        });
+            if (ResolvedPath != null) return true;
+            var errors = new List<string>();
+            foreach (var path in SimConnectLocator.Candidates(errors.Add).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (!File.Exists(path)) continue;
+                var module = LoadClient(path, out var reason);
+                if (module == IntPtr.Zero)
+                {
+                    errors.Add($"{path} {reason}");
+                    continue;
+                }
+                // P/Invoke 在整个进程内复用已验证的句柄。
+                NativeLibrary.SetDllImportResolver(typeof(SimConnectApi).Assembly, (name, _, _) =>
+                    name.Equals(DllName, StringComparison.OrdinalIgnoreCase) ? module : IntPtr.Zero);
+                ResolvedPath = path;
+                LoadError = "";
+                return true;
+            }
+            LoadError = "未找到可用的 MSFS 2020 SimConnect.dll。请确认模拟器已安装并启动。";
+            if (errors.Count > 0) LoadError += " 详情：" + string.Join("；", errors.Distinct());
+            return false;
+        }
+    }
 
-        _resolverInstalled = true;
-        return true;
+    internal static IntPtr LoadClient(string path, out string reason)
+    {
+        var module = LoadLibraryExW(path, IntPtr.Zero, LoadLibrarySearchDllLoadDir | LoadLibrarySearchSystem32);
+        if (module == IntPtr.Zero)
+        {
+            reason = $"加载失败（Windows 错误 {Marshal.GetLastWin32Error()}）";
+            return IntPtr.Zero;
+        }
+        var missing = RequiredExports.FirstOrDefault(name => !NativeLibrary.TryGetExport(module, name, out _));
+        if (missing != null)
+        {
+            NativeLibrary.Free(module);
+            reason = $"缺少接口 {missing}";
+            return IntPtr.Zero;
+        }
+        reason = "";
+        return module;
     }
 
     // ---------------- 接收消息的 ID ----------------
