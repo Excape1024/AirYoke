@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <StartupObject>AirYoke.Checks</StartupObject>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- 复用桥接的协议、通信与输出实现。不加载 WPF、蓝牙或真实模拟器。 -->
+    <Compile Include="../bridge/*.cs;../bridge/Link/*.cs;../bridge/Sim/*.cs;../bridge/Desktop/DesktopSettings.cs" />
+  </ItemGroup>
+</Project>
