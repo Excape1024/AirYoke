@@ -71,7 +71,7 @@ public sealed class BridgeRuntime : IAsyncDisposable
                 { lastRetry = now; real.Connect(); }
                 Protocol.State state; string source; long inputAt, rejected;
                 lock (_gateLock) { state = _gate.Last; source = _gate.Source; inputAt = _gate.LastAt; rejected = _gate.Rejected; }
-                bool up = state.Session != 0 && now - inputAt <= 500;
+                bool up = state.Session != 0 && now - inputAt <= Protocol.SessionLimitMs;
                 bool urgentFeedback = Interlocked.Exchange(ref _forceFeedback, 0) != 0;
                 if (now - lastFeedback >= 20 || urgentFeedback)
                 {

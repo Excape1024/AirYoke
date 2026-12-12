@@ -21,6 +21,11 @@ public static class Protocol
     public const ushort ButtonApDisconnect = 0x40;
     /// <summary>遥测状态 bit3：支持专用自动驾驶断开请求。</summary>
     public const byte SystemApDisconnectSupported = 0x08;
+    // 协议七预留位。写入指桥接提交了事件，不表示座舱已经执行。
+    public const byte SystemThrottleStatus = 0x10;
+    public const byte SystemThrottleWriting = 0x20;
+    public const byte SystemThrottleRearm = 0x40;
+    public const int SampleLimitMs = 100, ControlLimitMs = 200, SessionLimitMs = 500;
     public const int Port = 9000;
 
     public const int StateSize = 38;

@@ -408,7 +408,7 @@ public static class Program
             return false;
         }
 
-        return ControlSelfTest.Run() && AircraftSelfTest.Run() && LinkSelfTest.Run();
+        return ControlSelfTest.Run() && AircraftSelfTest.Run() && LinkSelfTest.Run() && FreshnessSelfTest.Run();
     }
 
     private static void PrintBanner()
