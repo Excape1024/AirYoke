@@ -11,8 +11,8 @@ android {
         applicationId = "com.airyoke"
         minSdk = 33
         targetSdk = 35
-        versionCode = 22
-        versionName = "2.1"
+        versionCode = 23
+        versionName = "2.2"
     }
 
     buildTypes {
@@ -31,6 +31,13 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+        }
+        // 独立的预览包，不需要旧版本的签名密钥，也不覆盖既有安装。
+        create("preview") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".preview"
+            versionNameSuffix = "-preview"
+            matchingFallbacks += "release"
         }
     }
 
