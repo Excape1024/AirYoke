@@ -9,6 +9,8 @@ import android.util.AttributeSet
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
+import com.airyoke.core.ThrottleDrag
 import com.airyoke.core.DetentSnapper
 import com.airyoke.core.LeverMapping
 import kotlin.math.abs
@@ -23,6 +25,8 @@ class AxisSliderView @JvmOverloads constructor(context: Context, attrs: Attribut
     var reverseDetentFraction = 0f
     var autoCenter = false
     var showScale = false
+    var requireDrag = false
+    private val drag = ThrottleDrag(ViewConfiguration.get(context).scaledTouchSlop.toFloat())
     var reversed = false
     var releaseNegativeToZero = false
     var discrete = false
@@ -66,15 +70,16 @@ class AxisSliderView @JvmOverloads constructor(context: Context, attrs: Attribut
         return if (p >= zero) (p - zero) / (1 - zero) else if (zero > 0) (p - zero) / zero else 0f
     }
     fun setValueSilently(v: Float) { value = v }
-    fun release() {
-        if (autoCenter || (releaseNegativeToZero && value < 0)) {
+    fun release(notify: Boolean = true) {
+        drag.reset()
+        if (autoCenter || (releaseNegativeToZero && value < 0 && isEngaged)) {
             value = 0f
-            onValueChanged?.invoke(value)
+            if (notify) onValueChanged?.invoke(value)
         }
         isEngaged = false
         pointerId = -1
         snapper.reset()
-        onReleased?.invoke()
+        if (notify) onReleased?.invoke()
         invalidate()
     }
     override fun onDraw(canvas: Canvas) {
@@ -165,14 +170,17 @@ class AxisSliderView @JvmOverloads constructor(context: Context, attrs: Attribut
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 pointerId = event.getPointerId(0)
-                isEngaged = true
+                isEngaged = !requireDrag
                 snapper.reset()
                 parent?.requestDisallowInterceptTouchEvent(true)
-                update(event, 0)
+                if (requireDrag) drag.begin(event.y) else update(event, 0)
             }
             MotionEvent.ACTION_MOVE -> {
                 val index = event.findPointerIndex(pointerId)
-                if (index >= 0) update(event, index)
+                if (index >= 0 && (!requireDrag || drag.move(event.getY(index)))) {
+                    isEngaged = true
+                    update(event, index)
+                }
             }
             MotionEvent.ACTION_POINTER_UP -> if (event.getPointerId(event.actionIndex) == pointerId) release()
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
