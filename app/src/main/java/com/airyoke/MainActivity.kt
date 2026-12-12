@@ -21,6 +21,9 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import com.airyoke.core.Attitude
+import com.airyoke.core.AuxiliaryRequest
+import com.airyoke.core.ControlContinuity
+import com.airyoke.core.ThrottleMonitor
 import com.airyoke.core.AutopilotDisconnectRequest
 import com.airyoke.core.ControlPipeline
 import com.airyoke.core.ThrottleState
@@ -46,17 +49,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var link: LinkManager
     private val pipeline = ControlPipeline()
     private val handler = Handler(Looper.getMainLooper())
-    @Volatile private var matrix = FloatArray(9)
-    @Volatile private var hasMatrix = false
-    @Volatile private var matrixReceivedAt = 0L
+    private data class Sample(val matrix: FloatArray, val at: Long)
+    @Volatile private var sample: Sample? = null
+    private val continuity = ControlContinuity()
+    private val monitor = ThrottleMonitor()
+    private var throttleStatus = ThrottleMonitor.State.IDLE
     private data class FastConfig(val reference: FloatArray?, val aileron: AxisMapping, val elevator: AxisMapping)
     @Volatile private var fastConfig = FastConfig(null, AxisMapping(), AxisMapping())
     private var lastEpoch = 0
     private var profileKey: ProfileKey? = null
     private var settingsDialog: ControlSettingsDialog? = null
     @Volatile private var status = LinkManager.Status()
-    @Volatile private var telemetry: Protocol.Telemetry? = null
-    @Volatile private var receivedAt = 0L
+    private var telemetry: Protocol.Telemetry? = null
+    private var receivedAt = 0L
     private val throttleState = ThrottleState()
     private val throttleState2 = ThrottleState()
     private val genericThrottle = GenericThrottle()
@@ -72,18 +77,11 @@ class MainActivity : AppCompatActivity() {
     private val cl = 25f / 45f
     private val flex = 35f / 45f
     private var sync = false
-    private var spoilers = 0f
-    private var flaps = 0
-    private var armed = false
-    private var parking = false
-    private var spoilersUntil = 0L
-    private var flapsUntil = 0L
-    private var armUntil = 0L
-    private var parkingUntil = 0L
-    private var pendingSpoilers = false
-    private var pendingFlaps = false
-    private var pendingArm = false
-    private var pendingParking = false
+    private val spoilers = AuxiliaryRequest<Float>("减速板") { target, actual -> abs(actual - target) < .035f }
+    private val flaps = AuxiliaryRequest<Int>("襟翼")
+    private val arm = AuxiliaryRequest<Boolean>("预位")
+    private val parking = AuxiliaryRequest<Boolean>("驻车")
+    private val auxiliary = listOf(spoilers, flaps, arm, parking)
     private val prefs by lazy { getSharedPreferences("airyoke.controls.v4", MODE_PRIVATE) }
     private val tick = object : Runnable {
         override fun run() { publish(); render(); handler.postDelayed(this, 20) }
@@ -100,7 +98,7 @@ class MainActivity : AppCompatActivity() {
         aircraft = AircraftType.fromId(prefs.getInt("aircraft.v5", 1))
         loadControlProfile()
         sensor = AttitudeProvider(this) { m, sampledAt ->
-            matrix = m.copyOf(); hasMatrix = true; matrixReceivedAt = sampledAt
+            sample = Sample(m.copyOf(), sampledAt)
             val config = fastConfig
             val reference = config.reference
             val euler = if (reference == null) Attitude.Euler(0f, 0f, 0f) else Attitude.relative(reference, m)
@@ -108,25 +106,43 @@ class MainActivity : AppCompatActivity() {
             if (::link.isInitialized) link.submitAttitude(ControlOutput(config.aileron.apply(axes.aileronDeg),
                 config.elevator.apply(axes.elevatorDeg), 0f, 0f), sampledAt)
         }
-        link = LinkManager(this, bluetoothAddress = { prefs.getString("bluetooth.address", null) }, onTelemetry = { packet ->
-            val arrival = now()
-            telemetry = packet; receivedAt = arrival
-        }, onStatus = { status = it })
+        link = LinkManager(this, bluetoothAddress = { prefs.getString("bluetooth.address", null) },
+            onStatus = { status = it })
         setup()
     }
     private fun now() = SystemClock.elapsedRealtime()
-    private fun live(): Boolean = now() - receivedAt < 1500 && telemetry?.systemFlags?.and(1) == 1
+    private fun live(): Boolean = status.ready && status.epoch == lastEpoch && link.epoch == lastEpoch &&
+        link.feedback != null && now() - receivedAt in 0L..1499L && telemetry?.aircraft == aircraft.wireId &&
+        telemetry?.systemFlags?.and(1) == 1
     private fun toast(text: String) { Toast.makeText(this, text, Toast.LENGTH_SHORT).show() }
-    private fun controlReady(): Boolean = if (generic)
-        status.ready && live() && telemetry?.aircraft == aircraft.wireId
-    else EngineFeedback.leversValid(telemetry, aircraft.wireId, now() - receivedAt) &&
-            EngineFeedback.fresh(telemetry, aircraft.wireId, now() - receivedAt, Protocol.ENGINE_CONTROL_READY)
+    private fun controlReady(): Boolean {
+        val packet = telemetry ?: return false
+        if (!live() || now() - receivedAt >= 500 ||
+            packet.systemFlags and Protocol.SYSTEM_THROTTLE_REARM != 0) return false
+        return generic || (EngineFeedback.leversValid(packet, aircraft.wireId, now() - receivedAt) &&
+            EngineFeedback.fresh(packet, aircraft.wireId, now() - receivedAt, Protocol.ENGINE_CONTROL_READY))
+    }
+
+    private fun resetInputs() {
+        stopThrottle()
+        rudder = 0f
+        brake = false
+        binding.brakeButton.isPressed = false
+        binding.rudderSlider.release(notify = false)
+        binding.spoilerSlider.release(notify = false)
+        binding.flapsSlider.release(notify = false)
+        autopilotDisconnect.cancel()
+        auxiliary.forEach { it.cancel() }
+    }
 
     private fun stopThrottle() {
         takeover = false; clUntil = 0
+        monitor.reset()
+        throttleStatus = ThrottleMonitor.State.IDLE
         genericThrottle.release()
         sync = true; binding.throttleTakeover.isChecked = false; sync = false
-        binding.throttleSlider.release()
+        binding.throttleSlider.release(notify = false)
+        if (throttleState.target < 0) throttleState.request(0f)
         updateTakeover()
     }
 
@@ -145,11 +161,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun selectAircraft(selected: AircraftType) {
         if (selected == aircraft) return
-        stopThrottle()
-        spoilersUntil = 0; flapsUntil = 0; armUntil = 0; parkingUntil = 0
-        pendingSpoilers = false; pendingFlaps = false; pendingArm = false; pendingParking = false
-        rudder = 0f; brake = false; autopilotDisconnect.cancel()
-        binding.rudderSlider.release()
+        resetInputs()
         aircraft = selected
         loadControlProfile()
         telemetry = null; receivedAt = 0
@@ -170,7 +182,7 @@ class MainActivity : AppCompatActivity() {
     private fun setup() {
         binding.throttleSlider.apply {
             label = "杆位①"; reverseDetentFraction = .18f; releaseNegativeToZero = true
-            feedbackMode = true
+            feedbackMode = true; requireDrag = true
             onValueChanged = {
                 val reverseReady = generic || EngineFeedback.fresh(telemetry, aircraft.wireId, now() - receivedAt, Protocol.ENGINE_REVERSE_READY)
                 val target = if (it < 0 && !reverseReady) 0f else it
@@ -191,7 +203,7 @@ class MainActivity : AppCompatActivity() {
         binding.spoilerSlider.apply {
             label = "减速板"; reversed = true; showScale = true
             onValueChanged = {
-                spoilers = it; spoilersUntil = now() + 800; pendingSpoilers = true; publish()
+                requestAux(spoilers, it)
             }
         }
         binding.flapsSlider.apply {
@@ -199,8 +211,7 @@ class MainActivity : AppCompatActivity() {
             stops = listOf(0f to "0", .25f to "1", .5f to "2", .75f to "3", 1f to "全")
             onValueChanged = {
                 if (!generic || GenericFlaps.available(flapPositions)) {
-                    flaps = if (generic) GenericFlaps.index(it, flapPositions) else (it * 4).roundToInt()
-                    flapsUntil = now() + 800; pendingFlaps = true; publish()
+                    requestAux(flaps, if (generic) GenericFlaps.index(it, flapPositions) else (it * 4).roundToInt())
                 }
             }
         }
@@ -221,7 +232,8 @@ class MainActivity : AppCompatActivity() {
                     toast("已准备手动控制，首次拖动后输出油门")
                 } else {
                     genericThrottle.release()
-                    binding.throttleSlider.release()
+                    binding.throttleSlider.release(notify = false)
+                    if (throttleState.target < 0) throttleState.request(0f)
                 }
                 updateTakeover(); publish()
                 return@setOnCheckedChangeListener
@@ -236,7 +248,7 @@ class MainActivity : AppCompatActivity() {
                 binding.throttleSlider.setValueSilently(throttleState.target)
                 clUntil = 0
             } else {
-                binding.throttleSlider.release()
+                binding.throttleSlider.release(notify = false)
                 throttleState.request(cl)
                 binding.throttleSlider.setValueSilently(cl)
                 clUntil = now() + 800
@@ -248,10 +260,10 @@ class MainActivity : AppCompatActivity() {
         }
         updateTakeover()
         binding.spoilerArm.setOnCheckedChangeListener { _, checked ->
-            if (!sync) { armed = checked; armUntil = now() + 800; pendingArm = true; publish() }
+            if (!sync) requestAux(arm, checked)
         }
         binding.parkingBrake.setOnCheckedChangeListener { _, checked ->
-            if (!sync) { parking = checked; parkingUntil = now() + 800; pendingParking = true; publish() }
+            if (!sync) requestAux(parking, checked)
         }
         binding.apDisconnectButton.setOnClickListener {
             val t = telemetry
@@ -272,7 +284,13 @@ class MainActivity : AppCompatActivity() {
             true
         }
         binding.calibrateButton.setOnClickListener {
-            if (hasMatrix) { pipeline.zeroHere(matrix); store.saveCalibration(pipeline.calibration.save()); toast("姿态已校准") }
+            val latest = sample
+            if (latest != null && now() - latest.at in 0L..Protocol.SAMPLE_LIMIT_MS.toLong()) {
+                pipeline.zeroHere(latest.matrix)
+                store.saveCalibration(pipeline.calibration.save())
+                publish()
+                toast("姿态已校准")
+            }
             else toast("等待姿态传感器")
         }
         binding.settingsButton.setOnClickListener { settings() }
@@ -297,36 +315,59 @@ class MainActivity : AppCompatActivity() {
         binding.throttleSlider.isEnabled = takeover && controlReady()
         binding.throttleSlider.alpha = if (takeover) 1f else .55f
     }
+    private fun <T> requestAux(request: AuxiliaryRequest<T>, value: T) {
+        val feedback = link.feedback ?: return
+        if (!live() || feedback.epoch != lastEpoch || feedback.packet.aircraft != aircraft.wireId) return
+        request.request(value, now(), feedback.packet.seq)
+        publish()
+    }
+
     private fun publish() {
         if (!::link.isInitialized) return
-        if ((takeover || clUntil > 0) && !controlReady()) stopThrottle()
+        val epoch = link.epoch
+        val incoming = link.feedback?.takeIf { it.epoch == epoch }
         val t = now()
-        fastConfig = FastConfig(pipeline.calibration.save(), pipeline.aileronMapping, pipeline.elevatorMapping)
-        if (status.epoch != lastEpoch) {
-            lastEpoch = status.epoch; stopThrottle(); autopilotDisconnect.cancel()
-            rudder = 0f; brake = false
-            spoilersUntil = 0; flapsUntil = 0; armUntil = 0; parkingUntil = 0
-            pendingSpoilers = false; pendingFlaps = false; pendingArm = false; pendingParking = false
-            binding.rudderSlider.release()
+        val interrupted = continuity.interrupted(t, epoch)
+        lastEpoch = epoch
+        telemetry = incoming?.packet
+        receivedAt = incoming?.at ?: 0
+        if (interrupted) {
+            if (takeover || clUntil > t) toast("已交还油门，请重新接管")
+            resetInputs()
+            throttleState.reset(); throttleState2.reset()
         }
-        val feedback = telemetry
-        val apAvailable = live() && feedback != null &&
+        if (t >= clUntil) clUntil = 0
+        val returning = !generic && !takeover && clUntil > t
+        val wantsThrottle = (takeover && (!generic || genericThrottle.writing)) || returning
+        throttleStatus = monitor.update(t, wantsThrottle, telemetry)
+        if ((takeover || returning) && (!controlReady() || throttleStatus == ThrottleMonitor.State.STOPPED)) {
+            stopThrottle()
+            toast("油门已暂停，待反馈恢复后重新接管")
+        }
+
+        val feedback = telemetry?.takeIf { live() }
+        val seq = feedback?.seq
+        val echo = feedback?.echoTimestampMs ?: 0
+        spoilers.update(t, seq, feedback?.spoilersPos, echo)
+        flaps.update(t, seq, feedback?.flapsIndex, echo)
+        arm.update(t, seq, feedback?.let { it.systemFlags and 2 != 0 }, echo)
+        parking.update(t, seq, feedback?.let { it.systemFlags and 4 != 0 }, echo)
+        val apAvailable = feedback != null &&
             feedback.systemFlags and Protocol.SYSTEM_AP_DISCONNECT_SUPPORTED != 0
-        autopilotDisconnect.update(t, apAvailable, feedback?.seq, feedback?.autopilotOn)
-        val throttle = throttleState.target
-        var output = pipeline.lastOutput.copy(rudder = rudder, throttle = throttle)
-        if (hasMatrix) output = pipeline.update(matrix, rudder, throttle)
-        if (!yoke) output = output.copy(aileron = 0f, elevator = 0f)
-        val returning = !generic && !takeover && t < clUntil
-        link.submit(output.copy(throttle = if (returning) cl else throttle),
-            pipeline.calibration.isCalibrated, (takeover && (!generic || genericThrottle.writing)) || returning,
-            AuxControls(brake, if (t < parkingUntil) parking else null,
-                if (t < armUntil) armed else null,
-                if (t < spoilersUntil) spoilers else null,
-                if (t < flapsUntil) flaps else null,
+        autopilotDisconnect.update(t, apAvailable, seq, feedback?.autopilotOn)
+
+        fastConfig = FastConfig(pipeline.calibration.save(), pipeline.aileronMapping, pipeline.elevatorMapping)
+        val attitude = sample
+        val throttle = if (clUntil > t) cl else throttleState.target
+        val output = if (attitude != null) pipeline.update(attitude.matrix, rudder, throttle)
+            else ControlOutput(0f, 0f, rudder, throttle)
+        link.submit(output, pipeline.calibration.isCalibrated,
+            (takeover && (!generic || genericThrottle.writing)) || clUntil > t,
+            AuxControls(brake, parking.outgoing(t), arm.outgoing(t), spoilers.outgoing(t), flaps.outgoing(t),
                 autopilotDisconnect = apAvailable && autopilotDisconnect.shouldSend(t)), aircraft.wireId,
-            yoke && hasMatrix && t - matrixReceivedAt <= 100, matrixReceivedAt)
+            yoke && attitude != null && t - attitude.at in 0L..Protocol.SAMPLE_LIMIT_MS.toLong(), t, epoch)
     }
+
     private fun render() {
         val axes = Attitude.toControlAxes(pipeline.lastEuler)
         binding.attitudeIndicator.calibrated = pipeline.calibration.isCalibrated
@@ -345,8 +386,8 @@ class MainActivity : AppCompatActivity() {
             else -> R.string.ap_disconnect
         })
         val elapsed = now() - receivedAt
-        val leverValid = !generic && EngineFeedback.leversValid(t, aircraft.wireId, elapsed)
-        val n1Valid = !generic && EngineFeedback.n1Valid(t, aircraft.wireId, elapsed)
+        val leverValid = valid && !generic && EngineFeedback.leversValid(t, aircraft.wireId, elapsed)
+        val n1Valid = valid && !generic && EngineFeedback.n1Valid(t, aircraft.wireId, elapsed)
         val mismatch = t != null && (t.aircraft != aircraft.wireId || !generic && t.engineFlags and Protocol.ENGINE_MODEL_MISMATCH != 0)
         if (mismatch) { throttleState.reset(); throttleState2.reset() }
         throttleState.receive(t?.throttlePos, leverValid)
@@ -358,6 +399,14 @@ class MainActivity : AppCompatActivity() {
             showTarget = takeover || now() < clUntil
         }
         binding.throttleTakeover.isEnabled = controlReady()
+        binding.throttleTakeover.text = when {
+            !takeover && now() < clUntil -> "推力 · 交还中"
+            !takeover -> getString(R.string.throttle_released)
+            throttleStatus == ThrottleMonitor.State.WRITING -> "推力 · 已写入"
+            throttleStatus == ThrottleMonitor.State.UNVERIFIED -> "推力 · 未核实"
+            throttleStatus == ThrottleMonitor.State.PENDING -> "推力 · 等确认"
+            else -> "推力 · 待拖动"
+        }
         updateTakeover()
         val engineStatus = when {
             generic -> "通用模式 · 油门不同步 · 反推以机型支持为准"
@@ -372,7 +421,7 @@ class MainActivity : AppCompatActivity() {
             "N1① ${String.format(java.util.Locale.ROOT, "%.1f", t!!.n1Left)}%   N1② ${String.format(java.util.Locale.ROOT, "%.1f", t.n1Right)}%" + if (engineStatus.isEmpty()) "" else "\n$engineStatus"
             else "N1① —   N1② —\n$engineStatus"
         binding.statusText.text = when {
-            status.ready && yoke && (!hasMatrix || now() - matrixReceivedAt > 100) -> "姿态数据过期 · 体感输出已停止"
+            status.ready && yoke && (sample?.let { now() - it.at > Protocol.SAMPLE_LIMIT_MS } != false) -> "姿态数据过期 · 体感输出已停止"
             valid -> getString(if (pipeline.calibration.isCalibrated) R.string.status_connected else R.string.status_calibrate)
             status.ready -> getString(R.string.status_wait_simulator)
             else -> status.remote ?: getString(R.string.status_wait_computer)
@@ -380,38 +429,65 @@ class MainActivity : AppCompatActivity() {
         val count = if (!generic) 5 else if (valid && t.aircraft == aircraft.wireId) t.flapsCount else 0
         if (count != flapPositions) {
             flapPositions = count
-            flapsUntil = 0; pendingFlaps = false
+            flaps.cancel()
             binding.flapsSlider.stops = if (GenericFlaps.available(count))
                 (0 until count).map { GenericFlaps.fraction(it, count) to if (it == count - 1) "全" else it.toString() }
             else listOf(0f to "收起", 1f to "全")
         }
-        binding.flapsSlider.isEnabled = !generic || GenericFlaps.available(count)
+        if (!valid) {
+            if (binding.spoilerSlider.isEngaged) binding.spoilerSlider.release(notify = false)
+            if (binding.flapsSlider.isEngaged) binding.flapsSlider.release(notify = false)
+        }
+        binding.spoilerArm.isEnabled = valid
+        binding.parkingBrake.isEnabled = valid
+        binding.spoilerSlider.isEnabled = valid
+        binding.flapsSlider.isEnabled = valid && GenericFlaps.available(count)
         binding.flapsSlider.alpha = if (binding.flapsSlider.isEnabled) 1f else .5f
         binding.flapsSlider.label = if (generic && !GenericFlaps.available(count)) "襟翼·未就绪" else "襟翼"
         if (valid) {
             binding.flightText.text = "${t.airspeedKt.roundToInt()} kt   ·   ${t.altitudeFt.roundToInt()} ft"
-            if (abs(t.spoilersPos - spoilers) < .035f) pendingSpoilers = false
-            if (t.flapsIndex == flaps) pendingFlaps = false
-            if ((t.systemFlags and 2 != 0) == armed) pendingArm = false
-            if ((t.systemFlags and 4 != 0) == parking) pendingParking = false
-            if (!binding.spoilerSlider.isEngaged && now() >= spoilersUntil && !pendingSpoilers)
+            if (!binding.spoilerSlider.isEngaged && !spoilers.waiting)
                 binding.spoilerSlider.setValueSilently(t.spoilersPos)
-            if (!binding.flapsSlider.isEngaged && now() >= flapsUntil && !pendingFlaps)
+            if (!binding.flapsSlider.isEngaged && !flaps.waiting)
                 binding.flapsSlider.setValueSilently(GenericFlaps.fraction(t.flapsIndex, flapPositions))
             sync = true
-            if (now() >= armUntil && !pendingArm) binding.spoilerArm.isChecked = t.systemFlags and 2 != 0
-            if (now() >= parkingUntil && !pendingParking) binding.parkingBrake.isChecked = t.systemFlags and 4 != 0
+            if (!arm.waiting) binding.spoilerArm.isChecked = t.systemFlags and 2 != 0
+            if (!parking.waiting) binding.parkingBrake.isChecked = t.systemFlags and 4 != 0
             sync = false
-            val pending = pendingSpoilers || pendingFlaps || pendingArm || pendingParking
-            binding.feedbackText.text = if (pending) "指令未确认 · 襟翼 ${t.flapsIndex} / 板 ${(t.spoilersPos * 100).roundToInt()}%"
-                else "${if (t.autopilotOn) "AP  " else ""}${if (t.autothrottleOn) "A/THR  " else ""}襟翼 ${t.flapsIndex} · 板 ${(t.spoilersPos * 100).roundToInt()}%"
+            val time = now()
+            val failed = auxiliary.any { it.failed(time) }
+            val pending = auxiliary.any { it.waiting }
+            binding.feedbackText.text = when {
+                failed -> auxiliary.filter { it.failed(time) }.joinToString("、") { it.label } + "未确认 · 请重试"
+                pending -> auxiliary.filter { it.waiting }.joinToString("、") { it.label } + "等待回读"
+                else -> "${if (t.autopilotOn) "AP  " else ""}${if (t.autothrottleOn) "A/THR  " else ""}襟翼 ${t.flapsIndex} · 板 ${(t.spoilersPos * 100).roundToInt()}%"
+            }
         } else {
             binding.flightText.text = "— kt   ·   — ft"
             binding.feedbackText.text = "${if (brake) "刹车按下" else ""}  无有效模拟器回读"
         }
     }
-    @SuppressLint("MissingPermission")
     private fun connectionSettings() {
+        AlertDialog.Builder(this).setTitle("选择连接方式")
+            .setItems(arrayOf("选择蓝牙电脑", "仅使用有线连接", "连接诊断")) { _, index ->
+                when (index) {
+                    0 -> chooseBluetooth()
+                    1 -> changeConnection(null)
+                    2 -> showDiagnostics()
+                }
+            }.setNegativeButton("取消", null).show()
+    }
+
+    private fun changeConnection(address: String?) {
+        prefs.edit().putString("bluetooth.address", address).apply()
+        resetInputs()
+        publish()
+        link.reconnect()
+        if (address == null) toast("已选择有线连接，等待 USB 网络共享或 ADB")
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun chooseBluetooth() {
         val permissions = arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN)
         if (permissions.any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) {
             requestPermissions(permissions, 200); return
@@ -420,29 +496,38 @@ class MainActivity : AppCompatActivity() {
         val devices = adapter?.bondedDevices?.sortedBy { it.name ?: it.address }.orEmpty()
         val labels = devices.map { (it.name ?: "已配对设备") + if (it.address == prefs.getString("bluetooth.address", null)) " · 当前" else "" }
         AlertDialog.Builder(this).setTitle("选择蓝牙电脑")
-            .setItems((labels + "仅使用有线连接" + "打开系统蓝牙设置").toTypedArray()) { _, index ->
-                when {
-                    index < devices.size -> { prefs.edit().putString("bluetooth.address", devices[index].address).apply(); stopThrottle(); link.reconnect() }
-                    index == devices.size -> { prefs.edit().remove("bluetooth.address").apply(); stopThrottle(); link.reconnect() }
-                    else -> startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-                }
-            }.setNeutralButton("连接诊断") { _, _ ->
-                val s = status
-                val channelName = when (s.channel) {
-                    LinkManager.Channel.NONE -> "尚未连接"
-                    LinkManager.Channel.BLUETOOTH -> "蓝牙"
-                    LinkManager.Channel.USB_TETHER_UDP -> "USB 网络共享"
-                    LinkManager.Channel.ADB_REVERSE_TCP -> "ADB 有线"
-                }
-                AlertDialog.Builder(this).setTitle("连接诊断")
-                    .setMessage("当前通道：$channelName\n会话：${if (s.ready) "已确认" else "等待确认"}\n发送：${s.outHz.toInt()} 帧/秒\n往返：${if (s.roundTripMs < 0) "等待测量" else "${s.roundTripMs} 毫秒"}\n\n往返时间含反馈调度，不代表单向操纵延迟。")
-                    .setPositiveButton("知道了", null).show()
+            .setItems((labels + "打开系统蓝牙设置").toTypedArray()) { _, index ->
+                if (index < devices.size) changeConnection(devices[index].address)
+                else startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
             }.setNegativeButton("取消", null).show()
+    }
+
+    private fun showDiagnostics() {
+        val s = status
+        val channelName = when (s.channel) {
+            LinkManager.Channel.NONE -> "尚未连接"
+            LinkManager.Channel.BLUETOOTH -> "蓝牙"
+            LinkManager.Channel.USB_TETHER_UDP -> "USB 网络共享"
+            LinkManager.Channel.ADB_REVERSE_TCP -> "ADB 有线"
+        }
+        val flags = telemetry?.systemFlags ?: 0
+        val output = when {
+            !live() -> "等待模拟器回读"
+            flags and Protocol.SYSTEM_THROTTLE_STATUS == 0 -> "旧桥接未提供写入状态"
+            flags and Protocol.SYSTEM_THROTTLE_REARM != 0 -> "等待交还"
+            flags and Protocol.SYSTEM_THROTTLE_WRITING != 0 -> "桥接已提交油门事件"
+            else -> "桥接未写入"
+        }
+        AlertDialog.Builder(this).setTitle("连接诊断")
+            .setMessage("当前通道：$channelName\n会话：${if (s.ready) "已确认" else "等待确认"}" +
+                "\n发送：${s.outHz.toInt()} 帧/秒\n往返：${if (s.roundTripMs < 0) "等待测量" else "${s.roundTripMs} 毫秒"}" +
+                "\n油门：$output\n\n往返时间含反馈调度。油门是否生效请核对座舱杆位。")
+            .setPositiveButton("知道了", null).show()
     }
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 200) {
-            if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) connectionSettings()
+            if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) chooseBluetooth()
             else toast("蓝牙需要附近设备权限；仍可使用 USB 有线连接")
         }
     }
@@ -450,8 +535,9 @@ class MainActivity : AppCompatActivity() {
         if (settingsDialog != null) return
         settingsDialog = ControlSettingsDialog(this, store.profiles, aircraft.wireId,
             prefs.getInt("snap", 1), preview = {
-                if (!hasMatrix || now() - matrixReceivedAt > 500 || !pipeline.calibration.isCalibrated) null
-                else Attitude.toControlAxes(pipeline.calibration.eulerFor(matrix))
+                val latest = sample
+                if (latest == null || now() - latest.at > 500 || !pipeline.calibration.isCalibrated) null
+                else Attitude.toControlAxes(pipeline.calibration.eulerFor(latest.matrix))
             }, onSave = { key, strength ->
                 prefs.edit().putInt("snap", strength).apply()
                 selectAircraft(AircraftType.fromId(key.aircraft))
@@ -464,17 +550,10 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         settingsDialog?.dismiss()
         handler.removeCallbacks(tick)
-        binding.throttleSlider.release(); binding.rudderSlider.release()
-        brake = false; clUntil = 0; takeover = false
-        genericThrottle.release()
-        autopilotDisconnect.cancel()
-        spoilersUntil = 0; flapsUntil = 0; armUntil = 0; parkingUntil = 0
-        // 断线保护由桥接端看门狗兜底，不依赖最后一个包必达。
+        resetInputs()
         publish(); sensor.stop(); link.stop()
-        sync = true
-        binding.throttleTakeover.isChecked = false
-        sync = false
-        updateTakeover()
+        sample = null
+        telemetry = null; receivedAt = 0
         super.onPause()
     }
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -485,7 +564,12 @@ class MainActivity : AppCompatActivity() {
                 View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN or
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
         } else if (::binding.isInitialized) {
-            binding.throttleSlider.release(); binding.rudderSlider.release(); brake = false; publish()
+            brake = false
+            binding.brakeButton.isPressed = false
+            binding.rudderSlider.release(notify = false)
+            rudder = 0f
+            binding.throttleSlider.release()
+            publish()
         }
     }
 }
