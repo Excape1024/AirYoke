@@ -15,9 +15,9 @@ public sealed class InputGate
     public bool Accept(string source, Protocol.State state, long now)
     {
         bool probe = (state.Flags & Protocol.FlagLinkProbe) != 0;
-        if (state.Session == 0 || state.ControlAgeMs > 200 && !probe && (state.Flags & Protocol.FlagRelease) == 0)
+        if (state.Session == 0 || state.ControlAgeMs > Protocol.ControlLimitMs && !probe && (state.Flags & Protocol.FlagRelease) == 0)
             return Reject();
-        bool expired = _session != 0 && now - _lastAt > 500;
+        bool expired = _session != 0 && now - _lastAt > Protocol.SessionLimitMs;
         if (_session != state.Session || _source != source || expired)
         {
             if (_session != 0 && !expired || !probe || _retired.Contains(state.Session)) return Reject();
@@ -36,10 +36,21 @@ public sealed class InputGate
         int offset = unchecked((int)now - state.TimestampMs);
         _offset = Math.Min(_offset, offset);
         // 只估算相对本会话最小传输时间的额外积压，不冒充单向延迟。
-        if ((long)offset - _offset > 150) return Reject();
+        long backlog = (long)offset - _offset;
+        bool release = (state.Flags & Protocol.FlagRelease) != 0;
+        if (backlog > 150) return Reject();
+        if (!probe && !release)
+        {
+            if (state.ControlAgeMs + backlog > Protocol.ControlLimitMs) return Reject();
+            // 留下到达电脑时的估算年龄。不能把网络等待时间当成新样本。
+            state = state with {
+                SampleAgeMs = (ushort)Math.Min(ushort.MaxValue, state.SampleAgeMs + backlog),
+                ControlAgeMs = (ushort)(state.ControlAgeMs + backlog)
+            };
+        }
         _seq = state.Seq;
         _lastAt = now;
-        if (state.SampleAgeMs > 100)
+        if (state.SampleAgeMs > Protocol.SampleLimitMs)
             state = state with { Flags = (byte)(state.Flags & ~Protocol.FlagYokeEnabled), Elevator = 0, Aileron = 0 };
         Last = state;
         return true;
