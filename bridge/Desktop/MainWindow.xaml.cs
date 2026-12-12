@@ -188,7 +188,7 @@ public partial class MainWindow : Window
     {
         var dialog = new Microsoft.Win32.SaveFileDialog { FileName = $"AirYoke-诊断-{DateTime.Now:yyyyMMdd-HHmmss}.txt", Filter = "文本文件|*.txt" };
         if (dialog.ShowDialog(this) != true) return;
-        try { File.WriteAllText(dialog.FileName, $"AirYoke 2.0.1\n{Metrics.Text}\n\n{_logCache}\n\n端到端延迟与真机验收：未由本记录证明。"); }
+        try { File.WriteAllText(dialog.FileName, $"AirYoke 2.2\n{Metrics.Text}\n\n{_logCache}\n\n端到端延迟与真机验收：未由本记录证明。"); }
         catch (Exception ex) { ShowError($"导出失败：{ex.Message}"); }
     }
     private void Refresh()
@@ -205,11 +205,15 @@ public partial class MainWindow : Window
         PhoneDetail.Text = s?.LinkUp == true ? "协议七会话已确认" : "蓝牙配对后，在手机中选择电脑";
         SimStatus.Text = _dryRun ? "空转 · 不操纵" : s?.SimUp == true ? "模拟器已连接" : "等待 MSFS";
         SimDetail.Text = s?.SimUp == true ? s.Telemetry.Aircraft == 1 ? "iniBuilds A320neo V2" : s.Telemetry.Aircraft == 2 ? "FlyByWire A32NX" : s.Telemetry.Aircraft == 3 ? "通用 · 标准机型控制" : "等待机模识别" : "进入支持的机模后自动连接";
-        bool yoke = s?.LinkUp == true && (s.State.Flags & Protocol.FlagYokeEnabled) != 0;
-        bool throttle = s?.LinkUp == true && s.State.ThrottleEngaged;
+        bool yoke = s?.LinkUp == true && s.State.Calibrated &&
+            (s.State.Flags & Protocol.FlagYokeEnabled) != 0 && s.State.SampleAgeMs + s.InputAge <= Protocol.SampleLimitMs &&
+            s.State.ControlAgeMs + s.InputAge <= Protocol.ControlLimitMs;
+        bool throttle = s?.LinkUp == true && s.SimUp &&
+            (s.Telemetry.SystemFlags & Protocol.SystemThrottleWriting) != 0;
+        bool blocked = s?.LinkUp == true && (s.Telemetry.SystemFlags & Protocol.SystemThrottleRearm) != 0;
         bool feedback = s?.LinkUp == true && s.SimUp && (s.Telemetry.EngineFlags & 1) != 0 && s.Telemetry.EngineAgeMs < 500;
         YokeLabel.Text = yoke ? "体感 · 已启用" : "体感 · 未启用";
-        ThrottleLabel.Text = throttle ? "推力 · 手机接管" : "推力 · 已交还";
+        ThrottleLabel.Text = throttle ? "推力 · 正在写入" : blocked ? "推力 · 等待交还" : "推力 · 未写入";
         FeedbackLabel.Text = s?.State.Aircraft == 3 ? "油门 · 不同步" : feedback ? "反馈 · 有效" : "反馈 · 等待";
         YokeMeter.Value = yoke ? Math.Max(Math.Abs(s!.State.AileronNorm), Math.Abs(s.State.ElevatorNorm)) * 100 : 0;
         ThrottleMeter.Value = throttle ? Math.Abs(s!.State.ThrottleNorm) * 100 : 0;
