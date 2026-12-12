@@ -1,88 +1,77 @@
-# AirYoke
+![AirYoke · 把安卓手机变成体感驾驶盘](docs/images/airyoke-cover.png)
 
-AirYoke 将安卓手机变成微软模拟飞行的蓝牙体感操纵器，并保留 USB 有线连接。手机采集姿态和触控输入，Windows 图形桥接通过 SimConnect 向模拟器发送操纵量。
+**横握手机，左右倾斜控制横滚，前后倾斜控制俯仰。** 用拇指调整油门、方向舵、襟翼和刹车。AirYoke 通过蓝牙或 USB 连接 Windows 电脑，由 SimConnect 把操纵输入传给《微软模拟飞行 2020》。
 
-当前手机端版本为 **2.1 固定横屏版**，电脑桥接沿用 **2.0.1**，安装包见 [2.1 发布页](https://github.com/Excape1024/AirYoke/releases/tag/v2.1)。保留 **MSFS 2020 的 iniBuilds A320neo V2 与 FlyByWire A32NX 稳定版**专用适配，新增标准固定翼机型的通用控制。
+## 下载 AirYoke
 
-## 2.1 固定横屏
+需要 **Android 13 或更高版本**、**Windows 10/11 x64** 和 **MSFS 2020**。请下载同一行的两个文件。
 
-- 手机界面固定横屏，关闭随传感器自动翻转；体感姿态采样与操纵保持原有逻辑。
-- 手机版本 2.1、版本代码 22，沿用协议七，与 2.0.1 桥接兼容，无需更新电脑快捷方式。
+| 版本 | 安卓手机 | Windows 电脑 |
+| :--- | :--- | :--- |
+| [**2.2 预览版**](https://github.com/Excape1024/AirYoke/releases/tag/v2.2-preview) | [下载 APK](https://github.com/Excape1024/AirYoke/releases/download/v2.2-preview/AirYoke-v2.2-preview.apk) | [便携 ZIP](https://github.com/Excape1024/AirYoke/releases/download/v2.2-preview/AirYoke-v2.2-preview-Windows-x64.zip) |
+| [**2.1 正式版**](https://github.com/Excape1024/AirYoke/releases/tag/v2.1) | [下载 APK](https://github.com/Excape1024/AirYoke/releases/download/v2.1/AirYoke-v2.1.apk) | [便携 ZIP](https://github.com/Excape1024/AirYoke/releases/download/v2.1/AirYoke-v2.0.1-portable-Windows-x64.zip) |
 
-2.1 手机实机界面（S25 Ultra，通用模式，尚未连接模拟器）：
+**首次使用建议选 2.1**，它配套的电脑桥接版本为 2.0.1。想试用油门防误触和断流保护，选 **2.2**。预览版可与正式版共存，尚待真机与模拟器联调。
 
-![AirYoke 2.1 手机实机界面](docs/images/airyoke-phone-2.1.png)
+[2.2 安装与回退](https://github.com/Excape1024/AirYoke/blob/v2.2-preview/更新说明-2.2.md) · [2.1 使用教程](docs/使用教程.md) · [全部版本](https://github.com/Excape1024/AirYoke/releases)
 
-## 2.0.1 通用模式
+## 手机上的驾驶舱
 
-- 机模选择新增“通用 · 标准机型控制”，手感配置独立保存。
-- 保留手动油门，取消油门回读跟随和 EFB 双轴校准要求；首次主动拖动才输出，交还不发送 CL。
-- 油门显示手机目标，采用慢车、百分比和满油门刻度；保留机型支持的反推。
-- 保留体感、方向舵、刹车、驻车、减速板和自动驾驶断开，襟翼按实际档位控制。
-- 通用模式不提供专用双杆/N1 回读，不把未知数据伪装为零；标准事件兼容性仍需按实际机型地面验证。
-- 协议七增加襟翼档位数，手机端与桥接必须同时升级至 2.0.1。
+![S25 Ultra 上的 AirYoke 2.1 通用模式，未连接模拟器](docs/images/airyoke-phone-2.1.png)
 
-## 2.0 新增
+*实机截图 · Galaxy S25 Ultra · 2.1 通用模式，尚未连接模拟器*
 
-- 已配对蓝牙 RFCOMM 优先，USB 网络共享 UDP 与 ADB TCP 回退；活动有线连接不会被蓝牙抢占。
-- 独立姿态采样、最新快照发送、输入过期保护；体感或油门关闭后停止对应持续输出，空闲时保留心跳和反馈。
-- Windows 深色图形界面，包含总览、连接设置、诊断和日志导出。
-- 关闭按钮可选择直接退出或隐藏托盘，可记住选择；托盘提供恢复和真正退出。
-- 协议六增加会话、样本年龄和接收确认，拒绝重复、过期或跨通道抢占的输入。
+- **自定义手感**　分别调整副翼和升降舵的灵敏度、死区与响应曲线，按机型和握姿保存。
+- **通用固定翼**　用滑杆控制油门，拖动方向舵横杆控制地面转向。手机显示油门目标，实际杆位以座舱为准。第三方机型对标准指令的支持可能不同。
+- **A320 专用模式**　支持 iniBuilds A320neo V2 和 FlyByWire A32NX 稳定版。可分别查看两根推力杆的位置与双发 N1，使用反推前需在机载平板（EFB）完成双轴校准。
 
-![2.0 电脑桥接总览](docs/images/airyoke-v2-overview.png)
+## 第一次连接
 
-## 1.6 新增
+1. **启动电脑桥接。** 将 ZIP 完整解压到独立文件夹，运行 `AirYoke.Bridge.exe`。如果正在用旧版，先从系统托盘退出。
+2. **安装手机 APK。** 在系统设置中配对手机和电脑，再打开 AirYoke，点击「连接」选择蓝牙电脑。也可以接上数据线，开启 USB 网络共享。
+3. **检查连接。** 在电脑「诊断与记录」中开启空转诊断，确认能收到手机输入。空转模式不会操纵模拟器，检查完请切回正式模式。
+4. **校准后再起飞。** 进入 MSFS 2020 的地面场景，在手机上选择对应机型，自然横握并点击「校准」。小幅倾斜手机，核对舵面方向，再检查刹车与油门。
 
-- 副翼、升降舵分别设置灵敏度、死区、响应曲线和反转方向。
-- 每轴提供柔和、标准、灵敏预设，支持自定义；标准保留原有手感。
-- 设置页固定显示响应曲线和实时“手机倾角 → 输出舵量”，参数区独立滚动。
-- 按机模与握持配置保存；内置横握、支架，支持自定义名称。
-- 修改先进入草稿，保存后应用；取消不写入，更换配置后要求重新校准。
-- 主界面移除发送频率、样本年龄数字，只保留飞行数据与必要状态提示。
+<details>
+<summary><strong>查看 Windows 桥接界面与连接排查</strong></summary>
 
-## 原有功能
+![Windows 桥接总览，2.0 界面示例](docs/images/airyoke-v2-overview.png)
 
-- 姿态校准、体感副翼和升降舵，方向舵松手回中。
-- 大尺寸推力杆及反推、慢车、CL、FLX、TOGA 卡位，手动接管与交还。
-- 双杆独立反馈、双发 N1、按飞机 EFB 双轴校准，机模不匹配或反馈过期时禁止接管。
-- 自动驾驶断开、连续减速板与预位、五档襟翼、双轮刹车和驻车刹车。
-- USB 网络共享 UDP、ADB TCP 回退；半包、粘包与旧数据处理。
-- 输入超时释放、反馈过期检查、内存自检和不会操纵飞机的空转诊断。
+- 手机搜不到电脑时，检查系统蓝牙配对及电脑「连接与设置」中的蓝牙监听。
+- 改用 USB 时，确认线缆能传输数据，且 Windows 已识别共享网络。也可按教程使用 ADB 连接。
+- 桥接收到手机输入但座舱没有响应时，先退出空转诊断，再检查模拟器连接和机型选择。
 
-## 使用要求与开始
+[2.1 连接教程](docs/使用教程.md) · [2.2 连接教程](https://github.com/Excape1024/AirYoke/blob/v2.2-preview/docs/使用教程.md)
 
-Windows 10/11 x64、Android 13+、MSFS 2020。蓝牙模式需要电脑蓝牙适配器；有线回退需要数据线。
+</details>
 
-1. 下载并安装 [AirYoke 2.1 安卓安装包](https://github.com/Excape1024/AirYoke/releases/download/v2.1/AirYoke-v2.1.apk)。
-2. 下载 Windows x64 便携桥接，将整个压缩包解压到桌面、其他盘或任意普通文件夹，再在系统中配对手机和电脑。[下载便携桥接](https://github.com/Excape1024/AirYoke/releases/download/v2.1/AirYoke-v2.0.1-portable-Windows-x64.zip)
-3. 启动解压目录中的 `AirYoke.Bridge.exe`，再打开手机应用并选择实际机模。便携版会自动查找本机 MSFS 2020。更换位置时先退出桥接，移动整个文件夹，再从新位置启动。
-4. 手机点击“连接”，允许附近设备权限并选择电脑；自然握持手机，点击“校准”。
-5. 更换机模或握持配置后重新校准，再恢复操纵。
+## 2.2 有哪些变化？
 
-便携 ZIP 的 SHA-256 为 `c40052fa378da593db8625b04f801c693fb369b6b7c9df8c0906067a2e0e82fb`。手机 APK 和原版桥接的校验值见 [SHA256SUMS.txt](https://github.com/Excape1024/AirYoke/releases/download/v2.1/SHA256SUMS.txt)。
+| 使用场景 | 预览版表现 |
+| :--- | :--- |
+| 轻触通用模式油门 | 接管后先显示「待拖动」，上下拖动超过触摸阈值才输出 |
+| 手机画面卡住或连接中断 | 体感数据超过 100 毫秒未更新时回中。触控数据超过 200 毫秒未更新时释放瞬时输入，停止持续写入正推 |
+| 切换襟翼、减速板、预位或驻车 | 分别等待模拟器反馈，800 毫秒内未确认会提示重试 |
+| 只用 USB | 可以直接选择有线连接或查看诊断，无需先授予蓝牙权限 |
 
-详见 [使用教程](docs/使用教程.md)、[开发指南](docs/开发指南.md)和 [2.1 更新说明](更新说明-2.1.md)。
+「已写入」表示电脑已向 SimConnect 提交油门指令。请查看座舱确认飞机的实际响应。上表中的时间为保护阈值，不能用来推断操纵延迟。
 
-## 兼容性
+[查看 2.2 源码](https://github.com/Excape1024/AirYoke/tree/preview/2.2) · [测试记录与待验项目](https://github.com/Excape1024/AirYoke/blob/v2.2-preview/docs/验证说明-2.2.md) · [反馈问题](https://github.com/Excape1024/AirYoke/issues)
 
-- 手机端 2.1 与桥接端 2.0.1 均使用协议七，可以配套使用；不能与 2.0/1.6/1.5.1 混用。
-- 当前 APK 仍沿用调试签名，适合侧载；同签名覆盖升级保留设置。
-- 专用模式反推需在飞机 EFB 启用并校准；通用模式使用标准事件，实际效果取决于机型支持。
-- 界面精简没有移除反馈有效期、接管限制或断线保护。
-- 飞行控制数据通过本地蓝牙或有线通道传输，不需要互联网。
+<details>
+<summary><strong>版本历史、文件校验与开发文档</strong></summary>
 
-## 验证
+- [2.1](更新说明-2.1.md) 固定横屏，保留体感采样与校准。[验证记录](docs/验证说明-2.1.md)
+- [2.0.1](更新说明-2.0.1.md) 增加通用固定翼模式，按机型读取襟翼档位。
+- [2.0](更新说明-2.0.md) 增加蓝牙连接、USB 回退和 Windows 图形桥接。
+- [1.6](更新说明-1.6.md) 支持分轴调节和多套握持配置。[更早版本](https://github.com/Excape1024/AirYoke/releases)
 
-用户于 2026-10-31 确认此前稳定性验收已完成；该结论不替代 2.0 蓝牙与新桌面的验收。
+APK 使用调试签名，Windows 程序未做代码签名。可下载 [2.2 SHA-256 清单](https://github.com/Excape1024/AirYoke/releases/download/v2.2-preview/AirYoke-v2.2-SHA256.txt) 或 [2.1 APK 与原版桥接清单](https://github.com/Excape1024/AirYoke/releases/download/v2.1/SHA256SUMS.txt)。2.1 **便携桥接**的 SHA-256 为 `c40052fa378da593db8625b04f801c693fb369b6b7c9df8c0906067a2e0e82fb`。
 
-本轮本地测试与待验范围见 [2.1 验证说明](docs/验证说明-2.1.md)。真机蓝牙、机模兼容性及端到端延迟仍需实测，100Hz 目标和往返时间不能证明操纵延迟达标。
+[主分支开发指南](docs/开发指南.md) · [2.2 开发指南](https://github.com/Excape1024/AirYoke/blob/v2.2-preview/docs/开发指南.md)
 
-## 项目结构
+`app/` 为 Android 应用，`bridge/` 为 Windows 桥接，`docs/` 收录教程和验证记录。`--reversetest`、`--controltest`、`--axistest` 会向模拟器发送操纵指令，仅限模拟器地面场景使用。
 
-- `app/`：Android 手机端。
-- `bridge/`：Windows SimConnect 桥接。
-- `docs/`：教程与验证记录。
-- `dist/`：本地安装包。
+</details>
 
-`--reversetest`、`--controltest`、`--axistest` 会实际操纵飞机，只能在地面测试。报告问题时请附版本、机模、手机型号、连接方式与复现步骤，并移除日志中的隐私信息。
+反馈问题时请附上双端版本、手机型号、机型、连接方式和复现步骤。分享日志前请移除个人信息。
