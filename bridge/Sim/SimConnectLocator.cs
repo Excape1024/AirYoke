@@ -15,6 +15,8 @@ internal static class SimConnectLocator
 
     internal static IEnumerable<string> Candidates(Action<string> report)
     {
+        // 非 Windows 平台只运行内存与回环自检，不访问本机安装记录。
+        if (!OperatingSystem.IsWindows()) yield break;
         var roots = InstallDirectories(report)
             .Where(path => !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path))
             .Distinct(StringComparer.OrdinalIgnoreCase);
@@ -26,6 +28,7 @@ internal static class SimConnectLocator
         }
     }
 
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     private static IEnumerable<string?> InstallDirectories(Action<string> report)
     {
         foreach (var process in Process.GetProcessesByName("FlightSimulator"))

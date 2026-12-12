@@ -57,7 +57,14 @@ public sealed class SimConnectOutput : ISimOutput
     private const uint EvSteering = 33;
     private readonly AircraftTelemetry _aircraftTelemetry;
     private byte _activeAircraft;
-    private bool _requireThrottleRelease;
+    private volatile bool _requireThrottleRelease;
+    private long _throttleValidThrough = -1;
+    private bool _pendingRelease, _throttleFailed;
+    private byte ThrottleStatus()
+    {
+        if (_requireThrottleRelease) return Protocol.SystemThrottleRearm;
+        return _clock() <= Interlocked.Read(ref _throttleValidThrough) ? Protocol.SystemThrottleWriting : (byte)0;
+    }
     private bool _customReverse;
     private int _idleLeft, _idleRight;
 
@@ -288,9 +295,15 @@ public sealed class SimConnectOutput : ISimOutput
     {
         lock (_stateLock)
         {
+            long now = _clock();
+            // 涉及交还的边沿不能被两次输出之间的新快照覆盖。
+            if (_hasState && ((_latest.Flags & Protocol.FlagRelease) != 0 ||
+                _latest.Session != state.Session ||
+                (_latest.ThrottleEngaged && now - _lastInputMs + _latest.ControlAgeMs > Protocol.ControlLimitMs)))
+                _pendingRelease = true;
             _latest = state;
             _hasState = true;
-            _lastInputMs = _clock();
+            _lastInputMs = now;
         }
     }
 
@@ -318,28 +331,33 @@ public sealed class SimConnectOutput : ISimOutput
     {
         if (_clock() < Interlocked.Read(ref _aircraftReadyAfter)) return;
         Protocol.State state;
+        long now, elapsed;
+        bool releaseFirst, expired;
         lock (_stateLock)
         {
             if (!_hasState) return;
-            if (_clock() - _lastInputMs > 500)
-            {
-                ReleaseMomentary();
-                _hasState = false;
-                _lastButtons = 0;
-                return;
-            }
+            now = _clock();
+            elapsed = Math.Max(0, now - _lastInputMs);
             state = _latest;
+            releaseFirst = _pendingRelease;
+            _pendingRelease = false;
+            expired = elapsed > Protocol.SessionLimitMs || elapsed + state.ControlAgeMs > Protocol.ControlLimitMs ||
+                (state.Flags & Protocol.FlagRelease) != 0;
+            if (expired) _hasState = false;
         }
 
-        if ((state.Flags & Protocol.FlagRelease) != 0)
+        if (releaseFirst || expired)
         {
-            ReleaseMomentary();
-            lock (_stateLock) { if (_latest.Seq == state.Seq) _hasState = false; }
-            return;
+            // 空闲心跳本身就间隔 200ms，不能因空闲抖动反复要求交还。
+            bool interlock = releaseFirst || state.ThrottleEngaged || (state.Flags & Protocol.FlagRelease) != 0;
+            ReleaseMomentary(interlock);
+            _lastButtons = 0;
+            if (expired) return;
         }
 
-        // 未校准时不要动操纵面 —— 否则手机随便一放，飞机就跟着乱动
-        bool yokeWriting = state.Calibrated && (state.Session == 0 || (state.Flags & Protocol.FlagYokeEnabled) != 0);
+        // 姿态与触控分开到期。仅在写入状态切换时发送一次回中。
+        bool yokeWriting = elapsed + state.SampleAgeMs <= Protocol.SampleLimitMs &&
+            state.Calibrated && (state.Session == 0 || (state.Flags & Protocol.FlagYokeEnabled) != 0);
         if (yokeWriting || _yokeWriting)
         {
             SendAxis(EvAileron, yokeWriting ? -state.AileronNorm : 0);
@@ -355,6 +373,8 @@ public sealed class SimConnectOutput : ISimOutput
         if (steeringWriting || _steeringWriting) SendSteering(steeringWriting ? state.RudderNorm : 0);
         _steeringWriting = steeringWriting;
 
+        _throttleFailed = false;
+        bool writing = false;
         if (_activeAircraft != state.Aircraft)
         {
             ReleaseCustomReverse();
@@ -373,6 +393,7 @@ public sealed class SimConnectOutput : ISimOutput
                 Transmit(EvThrottle2, unchecked((uint)right));
                 engine.TryAxes(0, out _idleLeft, out _idleRight);
                 _customReverse = state.ThrottleNorm < 0;
+                writing = true;
             }
             else
             {
@@ -383,8 +404,13 @@ public sealed class SimConnectOutput : ISimOutput
         else if (state.ThrottleEngaged && !_requireThrottleRelease)
         {
             SendThrottle(state.ThrottleNorm);
+            writing = true;
         }
         else if (_inReverse) SendThrottle(0f);
+
+        if (_throttleFailed) _requireThrottleRelease = true;
+        Interlocked.Exchange(ref _throttleValidThrough, writing && !_throttleFailed
+            ? now - elapsed + Protocol.ControlLimitMs - state.ControlAgeMs : -1);
 
         bool braking = (state.Buttons & 0x100) != 0;
         if (braking || _braking)
@@ -429,10 +455,11 @@ public sealed class SimConnectOutput : ISimOutput
         SendButtons(state.Buttons);
     }
 
-    private void ReleaseMomentary()
+    private void ReleaseMomentary(bool interlock = true)
     {
+        Interlocked.Exchange(ref _throttleValidThrough, -1);
         ReleaseCustomReverse();
-        _requireThrottleRelease = _activeAircraft != AircraftProfile.Asobo;
+        if (interlock) _requireThrottleRelease = _activeAircraft != AircraftProfile.Asobo;
         _apDisconnectActive = false;
         if (_inReverse) SendThrottle(0f);
         if (_braking)
@@ -552,9 +579,15 @@ public sealed class SimConnectOutput : ISimOutput
     private void Transmit(uint eventId, uint data)
     {
         if (_eventSink != null) { _eventSink(eventId, data); return; }
-        SimConnectApi.SimConnect_TransmitClientEvent(
+        int result = SimConnectApi.SimConnect_TransmitClientEvent(
             _handle, SimConnectApi.OBJECT_ID_USER, eventId, data, 0,
             SimConnectApi.EVENT_FLAG_GROUPID_IS_PRIORITY);
+        if (!SimConnectApi.Succeeded(result) && eventId is EvThrottle or EvThrottle1 or EvThrottle2 or
+            EvThrottleDecr or EvThrottleIncr or EvReverseHold)
+        {
+            _throttleFailed = true;
+            _log($"油门事件 {eventId} 提交失败 (0x{result:X8})，请交还后重新接管。");
+        }
     }
 
     // ---------------- 遥测 ----------------
@@ -593,7 +626,7 @@ public sealed class SimConnectOutput : ISimOutput
             SpoilersPos: (float)Math.Clamp(f[FieldSpoilers], 0.0, 1.0),
             AutothrottleOn: selected is AircraftProfile.Asobo or AircraftProfile.Generic ? f[FieldAutothrottle] > 0.5 : engine.Autothrust,
             SystemFlags: (byte)((complete ? 1 : 0)
-                | Protocol.SystemApDisconnectSupported
+                | Protocol.SystemApDisconnectSupported | Protocol.SystemThrottleStatus | ThrottleStatus()
                 | (f[12] > .5 ? 2 : 0) | (f[13] > .5 ? 4 : 0)),
             Aircraft: selected, EngineFlags: selected != AircraftProfile.Generic && (IsConnected || _eventSink != null) ? engine.Flags : (byte)0,
             ThrottlePos2: engine.Right, N1Left: engine.N1Left, N1Right: engine.N1Right, EngineAgeMs: engine.Age,
@@ -613,7 +646,8 @@ public sealed class SimConnectOutput : ISimOutput
     internal void ResetForAircraftLoad()
     {
         // 新飞机已加载，不能把上一架的反推释放轴值或未完成命令写入新飞机。
-        lock (_stateLock) { _hasState = false; }
+        lock (_stateLock) { _hasState = false; _pendingRelease = false; }
+        Interlocked.Exchange(ref _throttleValidThrough, -1);
         lock (_telemetry) { Array.Clear(_telemetry); Array.Clear(_telemetryTimes); }
         _requireThrottleRelease = true;
         _inReverse = false; _customReverse = false; _braking = false;
@@ -637,7 +671,8 @@ public sealed class SimConnectOutput : ISimOutput
         {
             SimConnectApi.SimConnect_Close(_handle);
             _handle = IntPtr.Zero;
-            lock (_stateLock) _hasState = false;
+            lock (_stateLock) { _hasState = false; _pendingRelease = false; }
+            Interlocked.Exchange(ref _throttleValidThrough, -1);
             _inReverse = false; _braking = false;
             _steeringWriting = false;
             _customReverse = false; _requireThrottleRelease = true;
