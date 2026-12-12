@@ -23,6 +23,12 @@ object Protocol {
     const val BUTTON_AP_DISCONNECT = 0x40
     /** 遥测状态 bit3：桥接端支持专用断开指令。 */
     const val SYSTEM_AP_DISCONNECT_SUPPORTED = 0x08
+    // 协议七预留位，已写入并不意味着飞机接受了目标。
+    const val SYSTEM_THROTTLE_STATUS = 0x10
+    const val SYSTEM_THROTTLE_WRITING = 0x20
+    const val SYSTEM_THROTTLE_REARM = 0x40
+    const val CONTROL_LIMIT_MS = 200
+    const val SAMPLE_LIMIT_MS = 100
 
     /** 默认端口。手机与桥接程序必须一致。 */
     const val PORT = 9000
