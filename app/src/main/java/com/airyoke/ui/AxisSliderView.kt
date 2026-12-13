@@ -84,7 +84,7 @@ class AxisSliderView @JvmOverloads constructor(context: Context, attrs: Attribut
         invalidate()
     }
     override fun onDraw(canvas: Canvas) {
-        val displayed = if (feedbackMode) feedbackValue else value
+        val displayed = if (feedbackMode) feedbackValue else if (discrete && !isEnabled) null else value
         val vertical = orientation == Orientation.VERTICAL
         val mid = if (vertical) width * .34f else height * .65f
         val rail = dp(if (vertical) 15f else 12f)
@@ -148,7 +148,10 @@ class AxisSliderView @JvmOverloads constructor(context: Context, attrs: Attribut
         paint.color = 0xFFD7E3EC.toInt()
         val caption = displayed?.let { displayCaption(it) } ?: "—"
         if (vertical) canvas.drawText("$label · $caption", width / 2f, dp(20f), paint)
-        else canvas.drawText(label, width / 2f, dp(14f), paint)
+        else {
+            val signed = if (value > 0) "+$caption" else caption
+            canvas.drawText(if (isEngaged) signed else label, width / 2f, dp(14f), paint)
+        }
         val feedbackStatus = if (feedbackMode) when {
             displayed == null -> "等待位置反馈"
             !feedbackFresh -> "位置反馈已过期"
@@ -183,8 +186,14 @@ class AxisSliderView @JvmOverloads constructor(context: Context, attrs: Attribut
                     update(event, index)
                 }
             }
-            MotionEvent.ACTION_POINTER_UP -> if (event.getPointerId(event.actionIndex) == pointerId) release()
+            MotionEvent.ACTION_POINTER_UP -> if (event.getPointerId(event.actionIndex) == pointerId) {
+                if (discrete) update(event, event.actionIndex)
+                release()
+            }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                // 快速收襟翼时，最后一个档位可能只出现在抬手事件中。取消手势不能提交新位置。
+                if (discrete && event.actionMasked == MotionEvent.ACTION_UP && event.getPointerId(0) == pointerId)
+                    update(event, 0)
                 release()
                 parent?.requestDisallowInterceptTouchEvent(false)
                 if (event.actionMasked == MotionEvent.ACTION_UP) performClick()
@@ -202,7 +211,8 @@ class AxisSliderView @JvmOverloads constructor(context: Context, attrs: Attribut
         value = fromFraction(snapped)
         if (stops.any { abs(value - it.first) < .001f } && abs(previous - value) > .001f)
             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-        onValueChanged?.invoke(value)
+        if (!discrete || event.actionMasked == MotionEvent.ACTION_DOWN || abs(previous - value) > .001f)
+            onValueChanged?.invoke(value)
     }
     override fun performClick(): Boolean { super.performClick(); return true }
     override fun onDetachedFromWindow() { release(); super.onDetachedFromWindow() }

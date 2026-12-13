@@ -22,12 +22,19 @@ object Protocol {
 
     /** 状态包按键 bit6：只断开自动驾驶，绝不切换为接通。 */
     const val BUTTON_AP_DISCONNECT = 0x40
+    // v8 reserved button bit: live touch, independent of the motion-sensor zero.
+    const val BUTTON_TOUCH_RUDDER = 0x80
     /** 遥测状态 bit3：桥接端支持专用断开指令。 */
     const val SYSTEM_AP_DISCONNECT_SUPPORTED = 0x08
     // 协议七预留位，已写入并不意味着飞机接受了目标。
     const val SYSTEM_THROTTLE_STATUS = 0x10
     const val SYSTEM_THROTTLE_WRITING = 0x20
     const val SYSTEM_THROTTLE_REARM = 0x40
+    // A32NX 专用回读。系统标志最高位声明支持，机模标志高三位区分有效和执行后确认。
+    const val SYSTEM_FBW_HANDLES = 0x80
+    const val FBW_PARKING_VALID = 0x20
+    const val FBW_FLAPS_CONFIRMED = 0x40
+    const val FBW_PARKING_CONFIRMED = 0x80
     const val CONTROL_LIMIT_MS = 200
     const val SAMPLE_LIMIT_MS = 100
 

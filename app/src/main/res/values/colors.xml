@@ -1,4 +1,8 @@
 <resources>
     <!-- 座舱底色。集中在这里定义，主题与各视图共用同一份。 -->
     <color name="cockpit_background">#FF0B141C</color>
+    <color name="gear_down">#66BB6A</color>
+    <color name="gear_up">#374B5C</color>
+    <color name="gear_outline">#8298AA</color>
+    <color name="gear_text_light">#E5EFF7</color>
 </resources>

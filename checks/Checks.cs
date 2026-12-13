@@ -17,6 +17,9 @@ internal static class Checks
             }
             return sim.TestAircraft.IsF18 ? 0 : 3;
         }
+        if (args.Length == 2 && args[0] == "--touch-vectors") return TouchAxisCheck.Verify(args[1]);
+        if (args.Length == 3 && args[0] == "--fbw-frames") return FbwFrames.Verify(args[1], args[2]);
+        TouchAxisCheck.Run();
         int result = await Bridge.Program.Main(["--selftest"]);
         if (result != 0) return result;
         return await Bridge.Program.Main(["--linktest"]);

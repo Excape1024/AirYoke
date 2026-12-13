@@ -18,12 +18,12 @@ class AuxiliaryRequest<T>(val label: String, private val matches: (T, T) -> Bool
         failedUntil = 0
     }
 
-    fun update(now: Long, seq: Int?, actual: T?, echoMs: Int) {
+    fun update(now: Long, seq: Int?, actual: T?, echoMs: Int, confirmed: Boolean = true) {
         val goal = target ?: return
         if (seq == null || actual == null || now >= deadline) {
             target = null
             failedUntil = now + 3000
-        } else if (seq - baseline > 0 && echoMs - started.toInt() >= 0 && matches(goal, actual)) {
+        } else if (confirmed && seq - baseline > 0 && echoMs - started.toInt() >= 0 && matches(goal, actual)) {
             // 时间戳由手机写入并由桥接原样返回，用差值判断，支持 Int 回绕。
             // ACK 只证明桥接收到过本次操作之后的包，仍须核对目标值。
             cancel()
@@ -34,6 +34,25 @@ class AuxiliaryRequest<T>(val label: String, private val matches: (T, T) -> Bool
     val waiting get() = target != null
     fun failed(now: Long) = now < failedUntil
     fun cancel() { target = null; failedUntil = 0 }
+}
+
+/** A32NX 只使用座舱手柄。老桥接的通用索引和驻车指示不能用于显示或确认。 */
+data class FbwHandles(
+    val flaps: Int? = null, val parking: Boolean? = null,
+    val flapsConfirmed: Boolean = false, val parkingConfirmed: Boolean = false,
+) {
+    companion object {
+        fun read(t: Protocol.Telemetry?, elapsedMs: Long): FbwHandles {
+            if (t == null || elapsedMs !in 0L..499L || t.aircraft != AircraftType.FLYBYWIRE.wireId ||
+                t.systemFlags and 1 == 0 || t.systemFlags and Protocol.SYSTEM_FBW_HANDLES == 0 ||
+                t.engineFlags and Protocol.ENGINE_MODEL_MISMATCH != 0) return FbwHandles()
+            val flaps = t.flapsIndex.takeIf { t.flapsCount == 5 && it in 0..4 }
+            val parking = (t.systemFlags and 4 != 0).takeIf { t.engineFlags and Protocol.FBW_PARKING_VALID != 0 }
+            return FbwHandles(flaps, parking,
+                flaps != null && t.engineFlags and Protocol.FBW_FLAPS_CONFIRMED != 0,
+                parking != null && t.engineFlags and Protocol.FBW_PARKING_CONFIRMED != 0)
+        }
+    }
 }
 
 /** 只承认本轮触摸的纵向拖动。按下、轻点和取消不提交推力。 */

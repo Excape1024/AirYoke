@@ -19,12 +19,19 @@ public static class Protocol
     public const byte Version = 8;
     /// <summary>状态包按键 bit6：专用自动驾驶断开请求。</summary>
     public const ushort ButtonApDisconnect = 0x40;
+    // v8 reserved bit: a held touchscreen slider does not depend on attitude calibration.
+    public const ushort ButtonTouchRudder = 0x80;
     /// <summary>遥测状态 bit3：支持专用自动驾驶断开请求。</summary>
     public const byte SystemApDisconnectSupported = 0x08;
     // 协议七预留位。写入指桥接提交了事件，不表示座舱已经执行。
     public const byte SystemThrottleStatus = 0x10;
     public const byte SystemThrottleWriting = 0x20;
     public const byte SystemThrottleRearm = 0x40;
+    // 仅 A32NX 使用协议八的预留位。襟翼档位数为 5 表示手柄有效，0 表示位置未知。
+    public const byte SystemFbwHandles = 0x80;
+    public const byte FbwParkingValid = 0x20;
+    public const byte FbwFlapsConfirmed = 0x40;
+    public const byte FbwParkingConfirmed = 0x80;
     public const int SampleLimitMs = 100, ControlLimitMs = 200, SessionLimitMs = 500;
 #if AIRYOKE_CHECKS
     // 独立回环测试不能向正在使用的正式桥接发送测试包。
@@ -69,6 +76,9 @@ public static class Protocol
         int RequestId = 0, short Steering = 0, byte Command = 0, byte SteeringMode = 0, int CommandId = 0)
     {
         public bool Calibrated => (Flags & FlagCalibrated) != 0;
+        public bool TouchRudder => Session != 0 && (Buttons & ButtonTouchRudder) != 0;
+        public bool ManualAxesReady => (Calibrated || TouchRudder) &&
+            (Flags & (FlagLinkProbe | FlagRelease)) == 0 && ControlAgeMs <= ControlLimitMs;
 
         /// <summary>手机是否正在写入推力目标。见 <see cref="FlagThrottleEngaged"/>。</summary>
         public bool ThrottleEngaged => (Flags & FlagThrottleEngaged) != 0;

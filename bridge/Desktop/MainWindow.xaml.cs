@@ -188,7 +188,7 @@ public partial class MainWindow : Window
     {
         var dialog = new Microsoft.Win32.SaveFileDialog { FileName = $"AirYoke-诊断-{DateTime.Now:yyyyMMdd-HHmmss}.txt", Filter = "文本文件|*.txt" };
         if (dialog.ShowDialog(this) != true) return;
-        try { File.WriteAllText(dialog.FileName, $"AirYoke 2.3\n{Metrics.Text}\n\n{_logCache}\n\n端到端延迟与真机验收：未由本记录证明。"); }
+        try { File.WriteAllText(dialog.FileName, $"AirYoke 2.3.5\n{Metrics.Text}\n\n{_logCache}\n\n端到端延迟与真机验收：未由本记录证明。"); }
         catch (Exception ex) { ShowError($"导出失败：{ex.Message}"); }
     }
     private void Refresh()
@@ -224,6 +224,22 @@ public partial class MainWindow : Window
         if (_page == "diagnostics")
         {
             Metrics.Text = s == null ? "连接未启动" : $"当前通道：{s.Channel}    接收速率：{s.Rate:F0} 帧/秒\n有效消息：{s.Received}    拒收消息：{s.Rejected}\n最近有效输入：{(s.InputAge < 0 ? "尚无输入" : s.InputAge + " 毫秒前")}\n反馈源数据年龄：{(s.Telemetry.EngineAgeMs == ushort.MaxValue || !feedback ? "无有效反馈" : s.Telemetry.EngineAgeMs + " 毫秒")}";
+            if (s?.LinkUp == true)
+            {
+                string mode = s.State.TouchRudder ? "手指拖动" : s.State.Calibrated ? "已校准" : "待触控";
+                Metrics.Text += $"\n手机输入：{s.State.RudderNorm:P0}  {mode}";
+                if (!s.DryRun && s.SimUp) Metrics.Text += $"\n{_runtime?.TouchReadback}";
+            }
+            if (s?.LinkUp == true && s.State.Aircraft == 2 && s.SimUp && !s.DryRun)
+            {
+                var t = s.Telemetry;
+                bool supported = t.Aircraft == 2 && (t.SystemFlags & Protocol.SystemFbwHandles) != 0 &&
+                    (t.EngineFlags & 16) == 0;
+                string flap = supported && t.FlapsCount == 5 ? t.FlapsIndex.ToString() : "—";
+                string parking = supported && (t.EngineFlags & Protocol.FbwParkingValid) != 0
+                    ? ((t.SystemFlags & 4) != 0 ? "开" : "关") : "—";
+                Metrics.Text += $"\nA32NX 座舱手柄    襟翼 {flap}    驻车 {parking}";
+            }
             if (s?.LinkUp == true && s.State.Aircraft == 4)
             {
                 static string Value(float x) => float.IsFinite(x) ? x.ToString("0.0") : "—";

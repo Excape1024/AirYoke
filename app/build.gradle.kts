@@ -11,8 +11,8 @@ android {
         applicationId = "com.airyoke"
         minSdk = 33
         targetSdk = 35
-        versionCode = 24
-        versionName = "2.3"
+        versionCode = 29
+        versionName = "2.3.5"
     }
 
     buildTypes {
@@ -35,7 +35,7 @@ android {
         // 独立的预览包，不需要旧版本的签名密钥，也不覆盖既有安装。
         create("preview") {
             initWith(getByName("release"))
-            applicationIdSuffix = ".preview23"
+            applicationIdSuffix = ".preview235"
             versionNameSuffix = "-preview"
             matchingFallbacks += "release"
         }

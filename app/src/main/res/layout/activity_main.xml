@@ -11,7 +11,7 @@
         <Button android:id="@+id/settingsButton" android:layout_width="80dp" android:layout_height="48dp" android:text="@string/settings" android:backgroundTint="#263746" android:textColor="#DDE7EF" android:textSize="12sp" />
     </LinearLayout>
     <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal" android:splitMotionEvents="true">
-        <com.airyoke.ui.AxisSliderView android:id="@+id/throttleSlider" android:layout_width="126dp" android:layout_height="match_parent" />
+        <com.airyoke.ui.AxisSliderView android:id="@+id/throttleSlider" android:layout_width="@dimen/rail_throttle" android:layout_height="match_parent" />
         <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:orientation="vertical" android:paddingHorizontal="8dp">
             <TextView android:id="@+id/statusText" android:layout_width="match_parent" android:layout_height="28dp" android:gravity="center" android:textSize="12sp" android:textColor="#88CCBE" />
             <LinearLayout android:layout_width="match_parent" android:layout_height="36dp" android:orientation="horizontal" android:splitMotionEvents="true">
@@ -23,20 +23,20 @@
             <com.airyoke.ui.AttitudeIndicatorView android:id="@+id/attitudeIndicator" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
             <TextView android:id="@+id/feedbackText" android:layout_width="match_parent" android:layout_height="30dp" android:gravity="center" android:textSize="11sp" android:textColor="#9FAEBC" />
             <LinearLayout android:layout_width="match_parent" android:layout_height="58dp" android:orientation="horizontal" android:splitMotionEvents="true">
-                <Button android:id="@+id/nwsButton" android:layout_width="76dp" android:layout_height="match_parent" android:minWidth="0dp" android:minHeight="0dp" android:padding="0dp" android:insetTop="1dp" android:insetBottom="1dp" android:visibility="gone" android:backgroundTint="#263746" android:textColor="#DDE7EF" android:textSize="11sp" android:text="@string/nws" />
+                <Button android:id="@+id/nwsButton" android:layout_width="@dimen/rail_wheel_key" android:layout_height="match_parent" android:minWidth="0dp" android:minHeight="0dp" android:padding="0dp" android:insetTop="1dp" android:insetBottom="1dp" android:visibility="gone" android:backgroundTint="#263746" android:textColor="#DDE7EF" android:textSize="11sp" android:text="@string/nws" />
                 <com.airyoke.ui.AxisSliderView android:id="@+id/rudderSlider" android:layout_width="0dp" android:layout_weight="1" android:layout_height="58dp" />
-                <Button android:id="@+id/gearButton" android:layout_width="76dp" android:layout_height="match_parent" android:minWidth="0dp" android:minHeight="0dp" android:padding="0dp" android:insetTop="1dp" android:insetBottom="1dp" android:visibility="gone" android:backgroundTint="#263746" android:textColor="#DDE7EF" android:textSize="11sp" android:text="@string/gear" />
+                <com.google.android.material.button.MaterialButton android:id="@+id/gearButton" android:maxLines="1" android:layout_width="@dimen/rail_wheel_key" android:layout_height="match_parent" android:minWidth="0dp" android:minHeight="0dp" android:padding="0dp" android:insetTop="1dp" android:insetBottom="1dp" android:visibility="gone" android:backgroundTint="#263746" android:textColor="#DDE7EF" android:textSize="11sp" android:text="@string/gear" />
             </LinearLayout>
         </LinearLayout>
-        <LinearLayout android:layout_width="120dp" android:layout_height="match_parent" android:orientation="vertical">
+        <LinearLayout android:layout_width="@dimen/rail_spoilers" android:layout_height="match_parent" android:orientation="vertical">
             <com.airyoke.ui.AxisSliderView android:id="@+id/spoilerSlider" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
             <ToggleButton android:background="@drawable/control_toggle" android:backgroundTint="@null" android:textColor="#DDEBE7" android:layout_margin="3dp" android:id="@+id/spoilerArm" android:layout_width="match_parent" android:layout_height="48dp" android:textOn="@string/spoilers_armed" android:textOff="@string/spoilers_disarmed" android:textSize="12sp" />
         </LinearLayout>
-        <LinearLayout android:layout_width="90dp" android:layout_height="match_parent" android:gravity="bottom" android:orientation="vertical" android:paddingHorizontal="4dp">
+        <LinearLayout android:layout_width="@dimen/rail_actions" android:layout_height="match_parent" android:gravity="bottom" android:orientation="vertical" android:paddingHorizontal="4dp">
             <Button android:id="@+id/apDisconnectButton" android:layout_width="match_parent" android:layout_height="64dp" android:layout_marginBottom="8dp" android:text="@string/ap_disconnect" android:enabled="false" android:textSize="12sp" android:paddingHorizontal="2dp" android:backgroundTint="#8A3934" android:textColor="#FFF1ED" />
             <Button android:id="@+id/brakeButton" android:layout_width="match_parent" android:layout_height="132dp" android:text="@string/brake" android:textSize="17sp" android:backgroundTint="#315464" android:textColor="#E3EDF2" />
             <ToggleButton android:background="@drawable/control_toggle" android:backgroundTint="@null" android:textColor="#DDEBE7" android:layout_margin="3dp" android:id="@+id/parkingBrake" android:layout_width="match_parent" android:layout_height="56dp" android:textOn="@string/parking_on" android:textOff="@string/parking_off" android:textSize="12sp" />
         </LinearLayout>
-        <com.airyoke.ui.AxisSliderView android:id="@+id/flapsSlider" android:layout_width="100dp" android:layout_height="match_parent" />
+        <com.airyoke.ui.AxisSliderView android:id="@+id/flapsSlider" android:layout_width="@dimen/rail_flaps" android:layout_height="match_parent" />
     </LinearLayout>
 </LinearLayout>

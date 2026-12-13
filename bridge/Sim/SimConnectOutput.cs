@@ -207,6 +207,7 @@ public sealed partial class SimConnectOutput : ISimOutput
         Map(EvAileron, "AXIS_AILERONS_SET");
         Map(EvElevator, "AXIS_ELEVATOR_SET");
         Map(EvRudder, "AXIS_RUDDER_SET");
+        Map(EvRudderSet, "RUDDER_SET");
         Map(EvSteering, "AXIS_STEERING_SET");
         Map(EvSteerSet, "STEERING_SET");
         Map(EvNws, "NOSE_WHEEL_STEERING_LIMIT_SET");
@@ -231,6 +232,8 @@ public sealed partial class SimConnectOutput : ISimOutput
         Map(EvBrakeLeft, "AXIS_LEFT_BRAKE_SET");
         Map(EvBrakeRight, "AXIS_RIGHT_BRAKE_SET");
         Map(EvParkingSet, "PARKING_BRAKE_SET");
+        Map(EvFbwParkOn, "PARKING_BRAKES_ON");
+        Map(EvFbwParkOff, "PARKING_BRAKES_OFF");
         Map(EvSpoilersSet, "SPOILERS_SET");
         Map(EvSpoilersArm, "SPOILERS_ARM_SET");
         Map(EvFlaps1, "FLAPS_1");
@@ -382,6 +385,8 @@ public sealed partial class SimConnectOutput : ISimOutput
         }
 
         bool f18 = state.Aircraft == AircraftProfile.F18;
+        bool fbw = state.Aircraft == AircraftProfile.FlyByWire;
+        if (!fbw) ResetFbwHandles();
         if (state.Aircraft > AircraftProfile.F18 || f18 && !_aircraftTelemetry.IsF18)
         {
             ReleaseMomentary();
@@ -398,16 +403,15 @@ public sealed partial class SimConnectOutput : ISimOutput
             SendAxis(EvElevator, yokeWriting ? -state.ElevatorNorm : 0);
         }
         _yokeWriting = yokeWriting;
-        bool rudderWriting = state.Calibrated && state.Rudder != 0;
-        if (rudderWriting || _rudderWriting) SendAxis(EvRudder, rudderWriting ? -state.RudderNorm : 0);
-        _rudderWriting = rudderWriting;
+        bool rudderWriting = state.ManualAxesReady && state.Rudder != 0;
+        WriteRudder(rudderWriting ? -state.RudderNorm : 0, now);
 
         if (f18 || state.Aircraft == AircraftProfile.Generic && _aircraftTelemetry.IsF18)
             ApplySteering(state, f18 ? state.Steering / Protocol.AxisMax : state.RudderNorm, now);
         else
         {
             bool steeringWriting = state.Aircraft == AircraftProfile.Generic && rudderWriting;
-            WriteSteering(steeringWriting ? state.RudderNorm : 0, EvSteering);
+            WriteGenericWheel(steeringWriting ? state.RudderNorm : 0, now);
         }
 
         _throttleFailed = false;
@@ -424,6 +428,7 @@ public sealed partial class SimConnectOutput : ISimOutput
         if (state.Aircraft is AircraftProfile.IniBuilds or AircraftProfile.FlyByWire)
         {
             var engine = _aircraftTelemetry.Read(state.Aircraft);
+            if (fbw) ApplyFbwHandles(state, engine.Handles, now);
             if (state.ThrottleEngaged && !_requireThrottleRelease && engine.TryAxes(state.ThrottleNorm, out int left, out int right))
             {
                 Transmit(EvThrottle1, unchecked((uint)left));
@@ -472,10 +477,10 @@ public sealed partial class SimConnectOutput : ISimOutput
         if (_clock() - _lastAuxMs >= 100)
         {
             _lastAuxMs = _clock();
-            if ((state.Buttons & 0x200) != 0) Transmit(EvParkingSet, (state.Buttons & 0x400) != 0 ? 1u : 0u);
+            if (!fbw && (state.Buttons & 0x200) != 0) Transmit(EvParkingSet, (state.Buttons & 0x400) != 0 ? 1u : 0u);
             if ((state.Buttons & 0x800) != 0) Transmit(EvSpoilersArm, (state.Buttons & 0x1000) != 0 ? 1u : 0u);
             if ((state.Buttons & 0x2000) != 0) Transmit(EvSpoilersSet, (uint)Math.Round((state.Aux & 1023) * 16383.0 / 1023));
-            if ((state.Buttons & 0x4000) != 0)
+            if (!fbw && (state.Buttons & 0x4000) != 0)
             {
                 int index = (state.Aux >> 10) & 63;
                 if (state.Aircraft is AircraftProfile.Generic or AircraftProfile.F18)
@@ -493,11 +498,13 @@ public sealed partial class SimConnectOutput : ISimOutput
             }
         }
 
-        SendButtons(state.Buttons);
+        // A32NX 只接收绝对目标，不再并发触发旧按钮的翻转与收放事件。
+        SendButtons(fbw ? (ushort)(state.Buttons & ~(ButtonMask.ParkingBrake | ButtonMask.FlapsUp | ButtonMask.FlapsDown)) : state.Buttons);
     }
 
     private void ReleaseMomentary(bool interlock = true)
     {
+        ResetFbwHandles();
         Interlocked.Exchange(ref _throttleValidThrough, -1);
         ReleaseCustomReverse();
         if (interlock) _requireThrottleRelease = _activeAircraft != AircraftProfile.Asobo;
@@ -510,7 +517,8 @@ public sealed partial class SimConnectOutput : ISimOutput
             _braking = false;
         }
         if (_yokeWriting) { SendAxis(EvAileron, 0); SendAxis(EvElevator, 0); }
-        if (_rudderWriting) SendAxis(EvRudder, 0);
+        WriteRudder(0, _clock());
+        _genericWheel.Reset();
         WriteSteering(0, _steerEvent);
         _yokeWriting = false; _rudderWriting = false;
     }
@@ -622,7 +630,10 @@ public sealed partial class SimConnectOutput : ISimOutput
         int result = SimConnectApi.SimConnect_TransmitClientEvent(
             _handle, SimConnectApi.OBJECT_ID_USER, eventId, data, 0,
             SimConnectApi.EVENT_FLAG_GROUPID_IS_PRIORITY);
-        if (!SimConnectApi.Succeeded(result) && eventId is >= EvSteering and <= EvTrimDown)
+        if (!SimConnectApi.Succeeded(result) && eventId is EvFlapsUp or EvFlapsDown or EvFlaps1 or EvFlaps2
+            or EvFlaps3 or EvFlapsSet or EvParkingSet or EvFbwParkOn or EvFbwParkOff)
+            _log($"襟翼或驻车事件 {eventId} 提交失败，参数 {data}，错误 0x{result:X8}");
+        if (!SimConnectApi.Succeeded(result) && eventId is EvRudder or EvRudderSet or >= EvSteering and <= EvTrimDown)
         {
             if (_clock() - _lastPanelError > 1000)
             {
@@ -643,8 +654,10 @@ public sealed partial class SimConnectOutput : ISimOutput
 
     public Protocol.Telemetry BuildTelemetry(int seq)
     {
-        byte selected;
-        lock (_stateLock) selected = _latest.Aircraft;
+        Protocol.State input;
+        lock (_stateLock) input = _latest;
+        byte selected = input.Aircraft;
+        bool fbw = selected == AircraftProfile.FlyByWire;
         var engine = _aircraftTelemetry.Read(selected);
         // 一次性快照，避免逐个字段加锁（每 100ms 一次，锁本身不贵，但读 11 次没必要）
         Span<double> f = stackalloc double[TelemetryFieldCount];
@@ -654,7 +667,8 @@ public sealed partial class SimConnectOutput : ISimOutput
             for (int i = 0; i < TelemetryFieldCount; i++)
             {
                 f[i] = _telemetry[i];
-                if (i < 15 && i != FieldThrottleLever && i != FieldAutothrottle && i != FieldFlapsCount)
+                if (i < 15 && i != FieldThrottleLever && i != FieldAutothrottle && i != FieldFlapsCount &&
+                    !(fbw && i is 7 or 13))
                     complete &= _telemetryTimes[i] != 0 && _clock() - _telemetryTimes[i] < 1500;
             }
         }
@@ -668,7 +682,7 @@ public sealed partial class SimConnectOutput : ISimOutput
             BankDeg: (float)f[4],
             VerticalSpeedFpm: (float)f[5],
             GearDown: f[6] > 0.5,
-            FlapsIndex: (int)Math.Round(f[7]),
+            FlapsIndex: fbw ? engine.Handles.Flaps ?? byte.MaxValue : (int)Math.Round(f[7]),
             AutopilotOn: f[8] > 0.5,
             LinkQuality: 100,
             ThrottlePos: selected == 0 ? (float)Math.Clamp(f[FieldThrottleLever], 0.0, 1.0) : engine.Left,
@@ -676,10 +690,13 @@ public sealed partial class SimConnectOutput : ISimOutput
             AutothrottleOn: selected is AircraftProfile.Asobo or AircraftProfile.Generic ? f[FieldAutothrottle] > 0.5 : engine.Autothrust,
             SystemFlags: (byte)((complete ? 1 : 0)
                 | Protocol.SystemApDisconnectSupported | Protocol.SystemThrottleStatus | ThrottleStatus()
-                | (f[12] > .5 ? 2 : 0) | (f[13] > .5 ? 4 : 0)),
+                | (f[12] > .5 ? 2 : 0) | ((fbw ? engine.Handles.Parking == 1 : f[13] > .5) ? 4 : 0)
+                | (fbw ? Protocol.SystemFbwHandles : 0)),
             Aircraft: selected, EngineFlags: selected != AircraftProfile.Generic && (IsConnected || _eventSink != null) ? engine.Flags : (byte)0,
             ThrottlePos2: engine.Right, N1Left: engine.N1Left, N1Right: engine.N1Right, EngineAgeMs: engine.Age,
-            FlapsCount: selected is AircraftProfile.Generic or AircraftProfile.F18 ? (byte)ReadFlapsCount() : (byte)5);
+            FlapsCount: selected is AircraftProfile.Generic or AircraftProfile.F18 ? (byte)ReadFlapsCount()
+                : fbw && !engine.Handles.Flaps.HasValue ? (byte)0 : (byte)5);
+        if (fbw) return result with { EngineFlags = (byte)(result.EngineFlags | FbwHandleFlags(input, engine.Handles)) };
         return selected == AircraftProfile.F18 ? AddPanel(result) : result;
     }
 
@@ -695,12 +712,14 @@ public sealed partial class SimConnectOutput : ISimOutput
 
     internal void ResetForAircraftLoad()
     {
+        ResetFbwHandles();
         // 新飞机已加载，不能把上一架的反推释放轴值或未完成命令写入新飞机。
         lock (_stateLock) { _hasState = false; _pendingRelease = false; }
         Interlocked.Exchange(ref _throttleValidThrough, -1);
         lock (_telemetry) { Array.Clear(_telemetry); Array.Clear(_telemetryTimes); }
         _requireThrottleRelease = true;
         _inReverse = false; _customReverse = false; _braking = false;
+        ResetTouchRoutes();
         _steeringWriting = false;
         _steerStatus = 0;
         _steerStarted = 0;
@@ -726,11 +745,13 @@ public sealed partial class SimConnectOutput : ISimOutput
             lock (_stateLock) { _hasState = false; _pendingRelease = false; }
             Interlocked.Exchange(ref _throttleValidThrough, -1);
             _inReverse = false; _braking = false;
+            ResetTouchRoutes();
             _steeringWriting = false;
             _steerStatus = 0;
             _steerStarted = 0;
             _customReverse = false; _requireThrottleRelease = true;
             _aircraftTelemetry.Reset();
+            ResetFbwHandles();
             _log("模拟器已退出，等待重新连接。");
             return;
         }

@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.*
 import androidx.appcompat.app.AlertDialog
+import com.airyoke.R
 import com.airyoke.core.*
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -18,8 +19,9 @@ class ControlSettingsDialog(
     repository: ControlProfiles,
     aircraft: Int,
     snapStrength: Int,
+    showTrim: Boolean,
     private val preview: () -> ControlAxes?,
-    private val onSave: (ProfileKey, Int) -> Unit,
+    private val onSave: (ProfileKey, Int, Boolean?) -> Unit,
     private val onClose: () -> Unit,
 ) {
     private val draft = ProfileDraft(repository, aircraft)
@@ -29,6 +31,11 @@ class ControlSettingsDialog(
     private val aircraftPicker = Spinner(context)
     private val gripPicker = Spinner(context)
     private val strengthPicker = Spinner(context)
+    private val trimOption = CheckBox(context).apply {
+        setText(R.string.show_manual_pitch_trim)
+        isChecked = showTrim
+        textSize = 14f
+    }
     private val aileron = AxisEditor("副翼") { draft.profile = draft.profile.copy(aileron = it) }
     private val elevator = AxisEditor("升降舵") { draft.profile = draft.profile.copy(elevator = it) }
     private val dialog: AlertDialog
@@ -69,7 +76,7 @@ class ControlSettingsDialog(
         tabs.addView(aileronTab); tabs.addView(elevatorTab)
         tabs.check(aileronTab.id)
         val tabRow = LinearLayout(context).apply {
-            addView(text("控制设置 · 2.3"), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(text("控制设置 · 2.3.5"), LinearLayout.LayoutParams(0, -2, 1f))
             addView(tabs)
         }
         body.addView(tabRow)
@@ -84,14 +91,21 @@ class ControlSettingsDialog(
         body.addView(cards, LinearLayout.LayoutParams(-1, 0, 1f))
         strengthPicker.adapter = adapter(listOf("油门吸附：轻柔", "油门吸附：标准", "油门吸附：较强"))
         strengthPicker.setSelection(snapStrength.coerceIn(0, 2))
-        body.addView(strengthPicker, LinearLayout.LayoutParams(-1, dp(48)))
+        // Share the existing row, leaving the editor height intact in landscape.
+        val optionRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(strengthPicker, LinearLayout.LayoutParams(0, -1, 1f))
+            addView(trimOption, LinearLayout.LayoutParams(-2, -1))
+        }
+        body.addView(optionRow, LinearLayout.LayoutParams(-1, dp(48)))
 
         dialog = AlertDialog.Builder(context)
             .setView(body)
             .setNegativeButton("取消", null)
             .setPositiveButton("保存") { _, _ ->
                 draft.save()
-                onSave(draft.key, strengthPicker.selectedItemPosition)
+                onSave(draft.key, strengthPicker.selectedItemPosition,
+                    trimOption.isChecked.takeIf { TrimDisplay.available(draft.key.aircraft) })
             }.create()
         aircraftPicker.onItemSelectedListener = selected { index ->
             val id = AircraftType.entries[index].wireId
@@ -119,6 +133,7 @@ class ControlSettingsDialog(
     }
     fun dismiss() = dialog.dismiss()
     private fun bindEditors() {
+        trimOption.visibility = if (TrimDisplay.available(draft.key.aircraft)) View.VISIBLE else View.GONE
         aileron.bind(draft.profile.aileron)
         elevator.bind(draft.profile.elevator)
     }

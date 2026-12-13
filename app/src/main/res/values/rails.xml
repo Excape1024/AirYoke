@@ -1,0 +1,8 @@
+<resources>
+    <!-- Keep room for a usable horizontal drag after fixed side rails and both keys. -->
+    <dimen name="rail_throttle">96dp</dimen>
+    <dimen name="rail_spoilers">86dp</dimen>
+    <dimen name="rail_actions">80dp</dimen>
+    <dimen name="rail_flaps">78dp</dimen>
+    <dimen name="rail_wheel_key">56dp</dimen>
+</resources>

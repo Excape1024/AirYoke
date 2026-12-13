@@ -6,7 +6,8 @@ namespace AirYoke.Bridge.Sim;
 internal sealed class AircraftTelemetry(Action<string> log, Func<long> clock)
 {
     internal const uint IdentityRequest = 900, LoadedEvent = 901;
-    internal const int FieldCount = 31;
+    internal const int FbwReady = 31, FbwFlaps = 32, FbwParking = 33;
+    internal const int FieldCount = FbwParking + 1;
     private readonly object _gate = new();
     private readonly double[][] _values = [new double[FieldCount], new double[FieldCount]];
     private readonly long[][] _times = [new long[FieldCount], new long[FieldCount]];
@@ -30,6 +31,8 @@ internal sealed class AircraftTelemetry(Action<string> log, Func<long> clock)
                 foreach (string edge in new[] { "LOW", "HIGH" })
                     names.Add($"L:{prefix}_THROTTLE_MAPPING_{detent}_{edge}:{engine}");
         names.Add($"L:{prefix}_AUTOTHRUST_STATUS");
+        if (profile == AircraftProfile.FlyByWire)
+            names.AddRange(["L:A32NX_IS_READY", "L:A32NX_FLAPS_HANDLE_INDEX", "L:A32NX_PARK_BRAKE_LEVER_POS"]);
         return names.ToArray();
     }
 
@@ -105,7 +108,7 @@ internal sealed class AircraftTelemetry(Action<string> log, Func<long> clock)
         if (message != SimConnectApi.RECV_ID_SIMOBJECT_DATA || size < 48) return false;
         int request = Marshal.ReadInt32(data, 12);
         int profile = request / 100, index = request % 100;
-        if (profile is < 1 or > 2 || index >= FieldCount) return false;
+        if (profile is < 1 or > 2 || index >= (profile == AircraftProfile.FlyByWire ? FieldCount : FbwReady)) return false;
         Record((byte)profile, index, BitConverter.Int64BitsToDouble(Marshal.ReadInt64(data, 40)));
         return true;
     }
@@ -152,16 +155,27 @@ internal sealed class AircraftTelemetry(Action<string> log, Func<long> clock)
             if (levers) oldest = Math.Min(times[0], times[1]);
             if (n1) oldest = Math.Min(oldest, Math.Min(times[2], times[3]));
             long age = oldest == long.MaxValue ? 65535 : now - oldest;
+            // A32NX 的标准索引是襟翼构型，不能代替五档座舱手柄。两个开关独立于油门校准。
+            Handles handles = default;
+            if (selected == AircraftProfile.FlyByWire && Fresh(FbwReady) && values[FbwReady] == 1)
+            {
+                int? Position(int index, int max) =>
+                    Fresh(index) && values[index] >= 0 && values[index] <= max &&
+                    values[index] == Math.Truncate(values[index]) ? (int)values[index] : null;
+                handles = new(Position(FbwFlaps, 4), times[FbwFlaps], Position(FbwParking, 1), times[FbwParking]);
+            }
             return new Snapshot(selected, (byte)flags,
                 levers ? AircraftProfile.LeverFromAngle(values[0]) : 0,
                 levers ? AircraftProfile.LeverFromAngle(values[1]) : 0,
                 n1 ? (float)values[2] : 0, n1 ? (float)values[3] : 0,
-                (ushort)Math.Clamp(age, 0, 65535), Fresh(30) && values[30] == 2, left, right);
+                (ushort)Math.Clamp(age, 0, 65535), Fresh(30) && values[30] == 2, left, right, handles);
         }
     }
 
+    internal readonly record struct Handles(int? Flaps, long FlapsAt, int? Parking, long ParkingAt);
+
     internal sealed record Snapshot(byte Aircraft, byte Flags, float Left, float Right, float N1Left,
-        float N1Right, ushort Age, bool Autothrust, double[] LeftBounds, double[] RightBounds)
+        float N1Right, ushort Age, bool Autothrust, double[] LeftBounds, double[] RightBounds, Handles Handles = default)
     {
         internal bool Ready => (Flags & 4) != 0;
         internal bool TryAxes(float lever, out int left, out int right)

@@ -9,6 +9,7 @@ import android.provider.Settings
 import com.airyoke.core.AxisMapping
 import com.airyoke.core.SimulatorPanel
 import com.airyoke.core.GroundProfile
+import com.airyoke.core.TouchSteering
 import com.airyoke.ui.GroundSettings
 import com.airyoke.core.ControlOutput
 import android.os.Bundle
@@ -20,6 +21,9 @@ import android.view.View
 import android.view.WindowManager
 import com.airyoke.core.ProfileKey
 import com.airyoke.ui.ControlSettingsDialog
+import com.airyoke.ui.TrimDisplay
+import com.airyoke.ui.GearIndication
+import android.content.res.ColorStateList
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -32,6 +36,7 @@ import com.airyoke.core.ControlPipeline
 import com.airyoke.core.ThrottleState
 import com.airyoke.core.AircraftType
 import com.airyoke.core.EngineFeedback
+import com.airyoke.core.FbwHandles
 import com.airyoke.core.GenericThrottle
 import com.airyoke.core.GenericFlaps
 import com.airyoke.databinding.ActivityMainBinding
@@ -62,6 +67,8 @@ class MainActivity : AppCompatActivity() {
     private var lastEpoch = 0
     private var profileKey: ProfileKey? = null
     private var settingsDialog: ControlSettingsDialog? = null
+    private var showManualTrim = false
+    private var displayedGear: GearIndication? = null
     @Volatile private var status = LinkManager.Status()
     private var telemetry: Protocol.Telemetry? = null
     private var receivedAt = 0L
@@ -69,6 +76,7 @@ class MainActivity : AppCompatActivity() {
     private val throttleState2 = ThrottleState()
     private val genericThrottle = GenericThrottle()
     private val generic get() = aircraft == AircraftType.GENERIC
+    private val fbw get() = aircraft == AircraftType.FLYBYWIRE
     private val f18 get() = aircraft == AircraftType.F18
     private val standard get() = generic || f18
     private val panel = SimulatorPanel()
@@ -102,7 +110,7 @@ class MainActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         store = CalibrationStore(this)
         yoke = store.loadYokeEngaged()
-        aircraft = AircraftType.fromId(prefs.getInt("aircraft.v5", 1))
+        aircraft = AircraftType.fromId(prefs.getInt("aircraft.v5", AircraftType.GENERIC.wireId))
         if (!f18) pipeline.calibration.restore(store.loadCalibration())
         loadControlProfile()
         sensor = AttitudeProvider(this) { m, sampledAt ->
@@ -318,7 +326,10 @@ class MainActivity : AppCompatActivity() {
             panelRequest(if (mode == 2) 3 else 2)
         }
         binding.nwsButton.setOnLongClickListener { panelRequest(1); true }
-        binding.gearButton.setOnClickListener { toast("长按起落架确认收放，三项依次为前、左、右") }
+        showGear(GearIndication.UNKNOWN)
+        binding.gearButton.setOnClickListener {
+            toast(getString(R.string.gear_hint, binding.gearButton.stateDescription))
+        }
         binding.gearButton.setOnLongClickListener {
             panelRequest(if (telemetry?.gearDown == true) 4 else 5)
             true
@@ -329,8 +340,13 @@ class MainActivity : AppCompatActivity() {
         binding.aircraftSelector.setOnClickListener { chooseAircraft() }
     }
     private fun configureDetents() {
-        listOf(binding.nwsButton, binding.gearButton, binding.trimPlus, binding.trimMinus).forEach {
+        listOf(binding.nwsButton, binding.gearButton).forEach {
             it.visibility = if (f18) View.VISIBLE else View.GONE
+        }
+        showManualTrim = TrimDisplay.visible(aircraft.wireId,
+            prefs.getBoolean(TrimDisplay.KEY, TrimDisplay.DEFAULT))
+        listOf(binding.trimPlus, binding.trimMinus).forEach {
+            it.visibility = if (showManualTrim) View.VISIBLE else View.GONE
         }
         binding.flightText.textSize = if (f18) 11f else 18f
         binding.throttleSlider.percentLevers = f18
@@ -357,6 +373,10 @@ class MainActivity : AppCompatActivity() {
     private fun <T> requestAux(request: AuxiliaryRequest<T>, value: T) {
         val feedback = link.feedback ?: return
         if (!live() || feedback.epoch != lastEpoch || feedback.packet.aircraft != aircraft.wireId) return
+        if (fbw) {
+            val handles = FbwHandles.read(feedback.packet, now() - feedback.at)
+            if ((request === flaps && handles.flaps == null) || (request === parking && handles.parking == null)) return
+        }
         request.request(value, now(), feedback.packet.seq)
         publish()
     }
@@ -389,9 +409,15 @@ class MainActivity : AppCompatActivity() {
         val seq = feedback?.seq
         val echo = feedback?.echoTimestampMs ?: 0
         spoilers.update(t, seq, feedback?.spoilersPos, echo)
-        flaps.update(t, seq, feedback?.flapsIndex, echo)
         arm.update(t, seq, feedback?.let { it.systemFlags and 2 != 0 }, echo)
-        parking.update(t, seq, feedback?.let { it.systemFlags and 4 != 0 }, echo)
+        if (fbw) {
+            val handles = FbwHandles.read(feedback, t - receivedAt)
+            flaps.update(t, seq, handles.flaps, echo, handles.flapsConfirmed)
+            parking.update(t, seq, handles.parking, echo, handles.parkingConfirmed)
+        } else {
+            flaps.update(t, seq, feedback?.flapsIndex, echo)
+            parking.update(t, seq, feedback?.let { it.systemFlags and 4 != 0 }, echo)
+        }
         val apAvailable = feedback != null &&
             feedback.systemFlags and Protocol.SYSTEM_AP_DISCONNECT_SUPPORTED != 0
         autopilotDisconnect.update(t, apAvailable, seq, feedback?.autopilotOn)
@@ -402,13 +428,16 @@ class MainActivity : AppCompatActivity() {
         val output = if (attitude != null) pipeline.update(attitude.matrix, rudder, throttle)
             else ControlOutput(0f, 0f, rudder, throttle)
         val steeringReady = f18 && feedback != null && t - receivedAt < 500
-        val mapped = if (f18) output.copy(rudder = groundProfile.map(rudder, false)) else output
+        // A slider has its own midpoint: a missing sensor reference cannot make it invalid.
+        val touch = TouchSteering.read(rudder, binding.rudderSlider.isEngaged,
+            !f18 || steeringReady, if (f18) groundProfile else null)
+        val mapped = output.copy(rudder = touch.rudder)
         val action = if (steeringReady) panel.send(t) else 0
         link.submit(mapped, pipeline.calibration.isCalibrated && (!f18 || steeringReady),
             (takeover && (!standard || genericThrottle.writing)) || clUntil > t,
             AuxControls(brake, parking.outgoing(t), arm.outgoing(t), spoilers.outgoing(t), flaps.outgoing(t),
                 autopilotDisconnect = apAvailable && autopilotDisconnect.shouldSend(t),
-                steering = if (steeringReady) groundProfile.map(rudder, true) else 0f,
+                touchRudder = touch.active, steering = touch.wheel,
                 steeringMode = if (f18) groundProfile.route else 0, command = action,
                 commandId = if (action == 0) 0 else panel.serial), aircraft.wireId,
             yoke && attitude != null && t - attitude.at in 0L..Protocol.SAMPLE_LIMIT_MS.toLong(), t, epoch)
@@ -481,32 +510,51 @@ class MainActivity : AppCompatActivity() {
                 (0 until count).map { GenericFlaps.fraction(it, count) to if (it == count - 1) "全" else it.toString() }
             else listOf(0f to "收起", 1f to "全")
         }
-        if (!valid) {
-            if (binding.spoilerSlider.isEngaged) binding.spoilerSlider.release(notify = false)
-            if (binding.flapsSlider.isEngaged) binding.flapsSlider.release(notify = false)
-        }
+        val handles = if (fbw) FbwHandles.read(t?.takeIf { valid }, elapsed) else null
+        val flapReady = valid && GenericFlaps.available(count) && (!fbw || handles?.flaps != null)
+        val parkReady = valid && (!fbw || handles?.parking != null)
+        if (!valid && binding.spoilerSlider.isEngaged) binding.spoilerSlider.release(notify = false)
+        if (!flapReady && binding.flapsSlider.isEngaged) binding.flapsSlider.release(notify = false)
         binding.spoilerArm.isEnabled = valid
-        binding.parkingBrake.isEnabled = valid
+        binding.parkingBrake.isEnabled = parkReady
         binding.spoilerSlider.isEnabled = valid
-        binding.flapsSlider.isEnabled = valid && GenericFlaps.available(count)
+        binding.flapsSlider.isEnabled = flapReady
         binding.flapsSlider.alpha = if (binding.flapsSlider.isEnabled) 1f else .5f
         binding.flapsSlider.label = if (standard && !GenericFlaps.available(count)) "襟翼·未就绪" else "襟翼"
+        sync = true
+        if (!parking.waiting) binding.parkingBrake.isChecked = parkReady && t.systemFlags and 4 != 0
+        val parkLabel = when {
+            !parkReady -> "驻车 · —"
+            fbw && parking.waiting -> if (binding.parkingBrake.isChecked) "待开启" else "待关闭"
+            binding.parkingBrake.isChecked -> getString(R.string.parking_on)
+            else -> getString(R.string.parking_off)
+        }
+        if (binding.parkingBrake.text != parkLabel) binding.parkingBrake.text = parkLabel
+        sync = false
         if (valid) {
             if (!f18) binding.flightText.text = "${t.airspeedKt.roundToInt()} kt   ·   ${t.altitudeFt.roundToInt()} ft"
             if (!binding.spoilerSlider.isEngaged && !spoilers.waiting)
                 binding.spoilerSlider.setValueSilently(t.spoilersPos)
-            if (!binding.flapsSlider.isEngaged && !flaps.waiting)
+            // 松手后主滑块跟随座舱，待确认的目标只出现在状态栏。
+            if (flapReady && !binding.flapsSlider.isEngaged && (fbw || !flaps.waiting))
                 binding.flapsSlider.setValueSilently(GenericFlaps.fraction(t.flapsIndex, flapPositions))
             sync = true
             if (!arm.waiting) binding.spoilerArm.isChecked = t.systemFlags and 2 != 0
-            if (!parking.waiting) binding.parkingBrake.isChecked = t.systemFlags and 4 != 0
             sync = false
             val time = now()
             val failed = auxiliary.any { it.failed(time) }
             val pending = auxiliary.any { it.waiting }
             if (!f18 || failed || pending) binding.feedbackText.text = when {
+                fbw && t.systemFlags and Protocol.SYSTEM_FBW_HANDLES == 0 -> "请使用 2.3.5 电脑桥接"
+                fbw && mismatch -> "请核对 A32NX 机模"
                 failed -> auxiliary.filter { it.failed(time) }.joinToString("、") { it.label } + "未确认 · 请重试"
+                fbw && (flaps.waiting || parking.waiting) -> listOfNotNull(
+                    flaps.outgoing(time)?.let { "襟翼 ${handles?.flaps ?: "—"} → $it" },
+                    parking.outgoing(time)?.let { if (it) "驻车开" else "驻车关" }
+                ).joinToString(" · ") + " 待确认"
                 pending -> auxiliary.filter { it.waiting }.joinToString("、") { it.label } + "等待回读"
+                fbw && (!flapReady || !parkReady) -> "等待" +
+                    listOfNotNull("襟翼".takeUnless { flapReady }, "驻车".takeUnless { parkReady }).joinToString("、") + "手柄回读"
                 else -> "${if (t.autopilotOn) "AP  " else ""}${if (t.autothrottleOn) "A/THR  " else ""}襟翼 ${t.flapsIndex} · 板 ${(t.spoilersPos * 100).roundToInt()}%"
             }
         } else {
@@ -526,6 +574,25 @@ class MainActivity : AppCompatActivity() {
         publish()
     }
 
+    private fun showGear(state: GearIndication) {
+        if (displayedGear == state) return
+        displayedGear = state
+        val (fill, description) = when (state) {
+            GearIndication.DOWN -> R.color.gear_down to R.string.gear_position_down
+            GearIndication.UP -> R.color.gear_up to R.string.gear_position_up
+            GearIndication.UNKNOWN -> R.color.cockpit_background to R.string.gear_position_unknown
+        }
+        val bright = state == GearIndication.DOWN
+        binding.gearButton.apply {
+            backgroundTintList = ColorStateList.valueOf(context.getColor(fill))
+            setTextColor(context.getColor(if (bright) R.color.cockpit_background else R.color.gear_text_light))
+            strokeColor = ColorStateList.valueOf(context.getColor(R.color.gear_outline))
+            strokeWidth = if (state == GearIndication.UNKNOWN)
+                (resources.displayMetrics.density * 1.5f).roundToInt().coerceAtLeast(1) else 0
+            stateDescription = context.getString(description)
+        }
+    }
+
     private fun renderPanel(t: Protocol.Telemetry?, mismatch: Boolean) {
         fun fmt(x: Float?, digits: Int = 1) = if (x == null || !x.isFinite()) "—"
             else String.format(java.util.Locale.ROOT, "%." + digits + "f", x)
@@ -534,9 +601,8 @@ class MainActivity : AppCompatActivity() {
         binding.nwsButton.isEnabled = idle && mode != 0 && t?.ground == 2 && t.gearNose >= .98f
         binding.nwsButton.text = getString(R.string.f18_nws, when (mode) { 1 -> "关"; 2 -> "普通"; 3 -> "大转角"; else -> "—" })
         binding.gearButton.isEnabled = idle && t != null && t.ground != 0
-        binding.gearButton.text = getString(R.string.f18_gear, if (t == null) "—" else
-            listOf(t.gearNose, t.gearLeft, t.gearRight).joinToString(" ") { SimulatorPanel.gear(it) })
-        binding.trimPlus.isEnabled = idle && t?.trimPct?.isFinite() == true
+        showGear(GearIndication.read(t, now() - receivedAt))
+        binding.trimPlus.isEnabled = showManualTrim && idle && t?.trimPct?.isFinite() == true
         binding.trimMinus.isEnabled = binding.trimPlus.isEnabled
         if (t == null) {
             binding.flightText.setText(R.string.empty_flight)
@@ -550,11 +616,17 @@ class MainActivity : AppCompatActivity() {
         binding.feedbackText.text = when {
             panel.failed(stamp) -> "操作未确认 · 核对游戏后重试"
             !idle -> "等待游戏回读"
+            abs(rudder) > .02f && groundProfile.route == 3 -> "仅方向舵 · 长按设置可打开前轮"
+            abs(rudder) > .02f && t.ground == 2 && mode == 1 && binding.nwsButton.isEnabled ->
+                "前轮已关 · 点左侧前轮按钮开启"
+            abs(rudder) > .02f && (t.ground == 0 || t.ground == 2 && mode == 0) ->
+                "等待地面或前轮状态回传"
             t.steeringStatus == 5 -> getString(R.string.f18_stopped, fmt(t.steerInput * 100, 0), fmt(t.wheelAngle))
             t.steeringStatus == 3 -> "前轮未响应 · 长按设置检查转向方式"
             t.steeringStatus == 4 -> "转向指令提交失败"
             auxiliary.any { it.waiting || it.failed(stamp) } -> binding.feedbackText.text
-            else -> getString(R.string.f18_feedback, fmt(t.wheelAngle), fmt(t.trimPct * 100), t.flapsIndex)
+            showManualTrim -> getString(R.string.f18_feedback, fmt(t.wheelAngle), fmt(t.trimPct * 100), t.flapsIndex)
+            else -> getString(R.string.f18_feedback_compact, fmt(t.wheelAngle), t.flapsIndex)
         }
     }
 
@@ -625,12 +697,14 @@ class MainActivity : AppCompatActivity() {
     private fun settings() {
         if (settingsDialog != null) return
         settingsDialog = ControlSettingsDialog(this, store.profiles, aircraft.wireId,
-            prefs.getInt("snap", 1), preview = {
+            prefs.getInt("snap", 1), prefs.getBoolean(TrimDisplay.KEY, TrimDisplay.DEFAULT), preview = {
                 val latest = sample
                 if (latest == null || now() - latest.at > 500 || !pipeline.calibration.isCalibrated) null
                 else Attitude.toControlAxes(pipeline.calibration.eulerFor(latest.matrix))
-            }, onSave = { key, strength ->
-                prefs.edit().putInt("snap", strength).apply()
+            }, onSave = { key, strength, showTrim ->
+                val edit = prefs.edit().putInt("snap", strength)
+                if (showTrim != null) edit.putBoolean(TrimDisplay.KEY, showTrim)
+                edit.apply()
                 selectAircraft(AircraftType.fromId(key.aircraft))
                 loadControlProfile()
                 configureDetents(); publish(); render()
@@ -645,6 +719,7 @@ class MainActivity : AppCompatActivity() {
         publish(); sensor.stop(); link.stop()
         sample = null
         telemetry = null; receivedAt = 0
+        showGear(GearIndication.UNKNOWN)
         super.onPause()
     }
     override fun onWindowFocusChanged(hasFocus: Boolean) {
