@@ -37,6 +37,7 @@ class AxisSliderView @JvmOverloads constructor(context: Context, attrs: Attribut
     var value = 0f
         set(v) { field = if (v.isFinite()) v.coerceIn(-1f, 1f) else 0f; invalidate() }
     /** 仅油门启用：value 保留触控目标，主滑块单独显示模拟器反馈。 */
+    var percentLevers = false
     var feedbackMode = false
         set(v) { field = v; invalidate() }
     var feedbackValue: Float? = null
@@ -163,7 +164,7 @@ class AxisSliderView @JvmOverloads constructor(context: Context, attrs: Attribut
         contentDescription = "$label $caption $feedbackStatus 杆位二 ${feedbackValue2?.let { displayCaption(it) } ?: "—"}".trim()
     }
     private fun displayCaption(v: Float): String = stops.firstOrNull { abs(v - it.first) < .006f }?.second
-        ?: if (feedbackMode) String.format(java.util.Locale.ROOT, "%.1f°", v * if (v < 0) 20f else 45f)
+        ?: if (feedbackMode && !percentLevers) String.format(java.util.Locale.ROOT, "%.1f°", v * if (v < 0) 20f else 45f)
         else if (v < 0 && !bipolar) "反推" else "${(v * 100).roundToInt()}%"
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!isEnabled) return false

@@ -1,6 +1,6 @@
 package com.airyoke.link
 
-/** 协议七：按键高位是有效位，辅助字低十位为减速板，高六位为襟翼档。 */
+/** 协议八：按键高位是有效位，辅助字低十位为减速板，高六位为襟翼档。 */
 data class AuxControls(
     val brake: Boolean = false,
     val parking: Boolean? = null,
@@ -8,6 +8,7 @@ data class AuxControls(
     val spoilers: Float? = null,
     val flaps: Int? = null,
     val autopilotDisconnect: Boolean = false,
+    val steering: Float = 0f, val command: Int = 0, val steeringMode: Int = 0, val commandId: Int = 0,
 ) {
     val buttons: Int get() = (if (brake) 0x100 else 0) or
         (if (parking != null) 0x200 or (if (parking) 0x400 else 0) else 0) or

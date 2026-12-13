@@ -69,7 +69,7 @@ class ControlSettingsDialog(
         tabs.addView(aileronTab); tabs.addView(elevatorTab)
         tabs.check(aileronTab.id)
         val tabRow = LinearLayout(context).apply {
-            addView(text("控制设置 · 2.0.1"), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(text("控制设置 · 2.3"), LinearLayout.LayoutParams(0, -2, 1f))
             addView(tabs)
         }
         body.addView(tabRow)

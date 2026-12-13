@@ -34,7 +34,7 @@ internal static class LinkSelfTest
             Check(wrapGate.Accept("蓝牙", probe with { Seq = int.MinValue, Flags = 0, TimestampMs = 101 }, 101), "序号回绕后新包被拒");
             Check(!wrapGate.Accept("蓝牙", probe with { Seq = int.MinValue + 1, TimestampMs = 101 }, 260), "积压包被接受");
             Check(wrapGate.Accept("蓝牙", probe with { Seq = int.MinValue + 2, TimestampMs = 261 }, 261), "积压后最新包未恢复");
-            Console.WriteLine("协议七：分包、噪声、大缓冲、会话仲裁及过期输入自检通过");
+            Console.WriteLine("协议八：分包、噪声、大缓冲、会话仲裁及过期输入自检通过");
             return true;
         }
         catch (Exception e) { Console.Error.WriteLine($"通信自检失败：{e.Message}"); return false; }

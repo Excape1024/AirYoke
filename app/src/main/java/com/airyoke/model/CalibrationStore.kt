@@ -21,8 +21,8 @@ class CalibrationStore(context: Context) {
         AxisMapping(inverted = loadInvertAileron()),
         AxisMapping(inverted = loadInvertElevator()),
     ))
-    fun loadCalibration(): FloatArray? {
-        val parts = prefs.getString("calibration.reference", null)?.split(',') ?: return null
+    fun loadCalibration(key: String = "calibration.reference"): FloatArray? {
+        val parts = prefs.getString(key, null)?.split(',') ?: return null
         if (parts.size != Mat3.SIZE) return null
         val values = FloatArray(Mat3.SIZE)
         for (i in parts.indices) {
@@ -30,10 +30,10 @@ class CalibrationStore(context: Context) {
         }
         return values
     }
-    fun saveCalibration(reference: FloatArray?) {
+    fun saveCalibration(reference: FloatArray?, key: String = "calibration.reference") {
         prefs.edit {
-            if (reference == null || reference.size != Mat3.SIZE) remove("calibration.reference")
-            else putString("calibration.reference", reference.joinToString(","))
+            if (reference == null || reference.size != Mat3.SIZE) remove(key)
+            else putString(key, reference.joinToString(","))
         }
     }
     fun loadInvertAileron() = prefs.getBoolean("axis.aileron.inverted", true)

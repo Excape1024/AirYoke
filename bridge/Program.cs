@@ -408,7 +408,7 @@ public static class Program
             return false;
         }
 
-        return ControlSelfTest.Run() && AircraftSelfTest.Run() && LinkSelfTest.Run() && FreshnessSelfTest.Run();
+        return ControlSelfTest.Run() && PanelSelfTest.Run() && AircraftSelfTest.Run() && LinkSelfTest.Run() && FreshnessSelfTest.Run();
     }
 
     private static void PrintBanner()
@@ -442,7 +442,7 @@ public static class Program
               --enginewatch-v2   只读观察 V2 双杆与双发 N1，十秒后退出
               --enginewatch-fbw  只读观察 FlyByWire 双杆与双发 N1，十秒后退出
 
-            版本 2.0.1 使用协议七，新增通用机模；V2 / FlyByWire 保留双杆与双发 N1，请配套更新两端。
+            版本 2.3 使用协议八，新增模拟器 F/A-18E 模式；V2 / FlyByWire 保留双杆与双发 N1，请配套更新两端。
             """);
     }
 }

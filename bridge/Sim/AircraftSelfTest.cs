@@ -61,7 +61,7 @@ internal static class AircraftSelfTest
                 source.Record(model, 1, 35);
                 Check(output.BuildTelemetry(44).ThrottlePos2 != next.ThrottlePos, "两杆不一致时不得合并或平均");
                 var bytes = new byte[Protocol.TelemetrySize]; Protocol.EncodeTelemetry(next, bytes);
-                Check(bytes.Length == 80 && bytes[2] == 7 && bytes[45] == model && bytes[46] == 15 && bytes[77] == 5, "协议七扩展布局错误");
+                Check(bytes.Length == 122 && bytes[2] == 8 && bytes[45] == model && bytes[46] == 15 && bytes[77] == 5, "协议八扩展布局错误");
                 Check(Protocol.TryDecodeTelemetry(bytes, out var decoded) && decoded == next, "扩展遥测往返失败");
                 bytes[2] = 4;
                 Check(!Protocol.TryDecodeTelemetry(bytes, out _), "必须拒绝旧协议遥测");
@@ -133,7 +133,7 @@ internal static class AircraftSelfTest
                 genericNow += 501; genericOutput.Apply(manual); genericOutput.TestTick();
                 Check(!genericEvents.Any(e => e.Id == 4), "切机后不能恢复上一架飞机的油门");
             }
-            Console.WriteLine("专用与通用机模、油门交还、动态襟翼、断线释放及协议七自检通过");
+            Console.WriteLine("专用与通用机模、油门交还、动态襟翼、断线释放及协议八自检通过");
             return true;
         }
         catch (InvalidOperationException ex) { Console.Error.WriteLine(ex.Message); return false; }

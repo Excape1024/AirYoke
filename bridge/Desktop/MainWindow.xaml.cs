@@ -188,7 +188,7 @@ public partial class MainWindow : Window
     {
         var dialog = new Microsoft.Win32.SaveFileDialog { FileName = $"AirYoke-诊断-{DateTime.Now:yyyyMMdd-HHmmss}.txt", Filter = "文本文件|*.txt" };
         if (dialog.ShowDialog(this) != true) return;
-        try { File.WriteAllText(dialog.FileName, $"AirYoke 2.2\n{Metrics.Text}\n\n{_logCache}\n\n端到端延迟与真机验收：未由本记录证明。"); }
+        try { File.WriteAllText(dialog.FileName, $"AirYoke 2.3\n{Metrics.Text}\n\n{_logCache}\n\n端到端延迟与真机验收：未由本记录证明。"); }
         catch (Exception ex) { ShowError($"导出失败：{ex.Message}"); }
     }
     private void Refresh()
@@ -202,9 +202,10 @@ public partial class MainWindow : Window
         HeroDetail.Text = s?.LinkUp == true ? s.SimUp ? "手机与模拟器已连接。请在手机上校准，并按需接管操纵。" : "手机链路已就绪；等待有效模拟器反馈后才能接管油门。"
             : "启动桥接后，在手机连接页选择已配对电脑；也可以使用 USB 有线连接。";
         PhoneStatus.Text = s?.LinkUp == true ? s.Channel : "等待手机";
-        PhoneDetail.Text = s?.LinkUp == true ? "协议七会话已确认" : "蓝牙配对后，在手机中选择电脑";
+        PhoneDetail.Text = s?.LinkUp == true ? "协议八会话已确认" : "蓝牙配对后，在手机中选择电脑";
         SimStatus.Text = _dryRun ? "空转 · 不操纵" : s?.SimUp == true ? "模拟器已连接" : "等待 MSFS";
-        SimDetail.Text = s?.SimUp == true ? s.Telemetry.Aircraft == 1 ? "iniBuilds A320neo V2" : s.Telemetry.Aircraft == 2 ? "FlyByWire A32NX" : s.Telemetry.Aircraft == 3 ? "通用 · 标准机型控制" : "等待机模识别" : "进入支持的机模后自动连接";
+        SimDetail.Text = s?.SimUp == true ? s.Telemetry.Aircraft == 1 ? "iniBuilds A320neo V2" : s.Telemetry.Aircraft == 2 ? "FlyByWire A32NX" : s.Telemetry.Aircraft == 3 ? "通用 · 标准机型控制" :
+            s.Telemetry.Aircraft == 4 ? ((s.Telemetry.EngineFlags & 16) != 0 ? "F/A-18E · 请核对机模" : "MSFS · F/A-18E") : "等待机模识别" : "进入支持的机模后自动连接";
         bool yoke = s?.LinkUp == true && s.State.Calibrated &&
             (s.State.Flags & Protocol.FlagYokeEnabled) != 0 && s.State.SampleAgeMs + s.InputAge <= Protocol.SampleLimitMs &&
             s.State.ControlAgeMs + s.InputAge <= Protocol.ControlLimitMs;
@@ -223,6 +224,12 @@ public partial class MainWindow : Window
         if (_page == "diagnostics")
         {
             Metrics.Text = s == null ? "连接未启动" : $"当前通道：{s.Channel}    接收速率：{s.Rate:F0} 帧/秒\n有效消息：{s.Received}    拒收消息：{s.Rejected}\n最近有效输入：{(s.InputAge < 0 ? "尚无输入" : s.InputAge + " 毫秒前")}\n反馈源数据年龄：{(s.Telemetry.EngineAgeMs == ushort.MaxValue || !feedback ? "无有效反馈" : s.Telemetry.EngineAgeMs + " 毫秒")}";
+            if (s?.LinkUp == true && s.State.Aircraft == 4)
+            {
+                static string Value(float x) => float.IsFinite(x) ? x.ToString("0.0") : "—";
+                var t = s.Telemetry;
+                Metrics.Text += $"\n横杆 {s.State.RudderNorm:P0}  前轮目标 {s.State.Steering / Protocol.AxisMax:P0}  输入 {Value(t.SteerInput * 100)}%  限制 {Value(t.SteerLimit)}°  实际 {Value(t.WheelAngle)}°";
+            }
             string logs = string.Join(Environment.NewLine, _runtime?.Logs ?? []);
             if (logs != _logCache) { _logCache = logs; LogText.Text = logs; }
         }

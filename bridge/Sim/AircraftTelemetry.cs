@@ -120,6 +120,11 @@ internal sealed class AircraftTelemetry(Action<string> log, Func<long> clock)
         }
     }
 
+    internal bool IsF18
+    {
+        get { lock (_gate) return _actual == AircraftProfile.F18 && _identityAt != 0 && clock() - _identityAt < 1500; }
+    }
+
     internal Snapshot Read(byte selected)
     {
         lock (_gate)

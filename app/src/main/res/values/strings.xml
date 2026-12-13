@@ -30,4 +30,16 @@
     <string name="status_reverse_unavailable">反推未就绪</string>
     <string name="axis_sensitivity">灵敏度：低 → 高 · %1$d° 满舵</string>
     <string name="axis_curve">响应曲线：线性 → 柔和 · %1$d%%</string>
+    <string name="trim_down">配平−</string>
+    <string name="trim_up">配平+</string>
+    <string name="nws">NWS</string>
+    <string name="gear">起落架</string>
+    <string name="f18_nws">NWS\n%1$s</string>
+    <string name="f18_gear">起落架\n%1$s</string>
+    <string name="f18_flight">%1$s kt  %2$s ft  %3$s ft/min\nM %4$s  迎角 %5$s°  %6$s G</string>
+    <string name="f18_feedback">前轮 %1$s°  ·  配平 %2$s%%  ·  襟翼 %3$d</string>
+    <string name="empty_flight">— kt   ·   — ft</string>
+    <string name="empty_engine">N1① —   N1② —</string>
+    <string name="axis_percent">%1$s  %2$d%%</string>
+    <string name="f18_stopped">静止 · 输入 %1$s%% · 前轮 %2$s°</string>
 </resources>

@@ -3,10 +3,12 @@ namespace AirYoke.Bridge.Sim;
 /// <summary>机模身份必须与实际加载的飞机吻合，禁止把未定义的局部变量零值当成反馈。</summary>
 internal static class AircraftProfile
 {
-    public const byte Asobo = 0, IniBuilds = 1, FlyByWire = 2, Generic = 3, Unknown = 255;
+    public const byte Asobo = 0, IniBuilds = 1, FlyByWire = 2, Generic = 3, F18 = 4, Unknown = 255;
 
     public static byte Identify(string title)
     {
+        if (title.Replace('\\', '/').Split('/').Any(part =>
+            part.Equals("Asobo_FA18E", StringComparison.OrdinalIgnoreCase))) return F18;
         if (title.Contains("FlyByWire_A320_NEO", StringComparison.OrdinalIgnoreCase)) return FlyByWire;
         if (title.Contains("microsoft-aircraft-a320neo", StringComparison.OrdinalIgnoreCase)) return IniBuilds;
         if (title.Contains("Asobo_A320_NEO", StringComparison.OrdinalIgnoreCase)) return Asobo;

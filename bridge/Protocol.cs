@@ -15,8 +15,8 @@ public static class Protocol
 {
     public const ushort Magic = 0xA1C0;
 
-    /// <summary>协议七：追加实际襟翼档位数，通用机模使用编号三。</summary>
-    public const byte Version = 7;
+    /// <summary>协议八：机型高位使用标志第七位，保留体感和释放位。</summary>
+    public const byte Version = 8;
     /// <summary>状态包按键 bit6：专用自动驾驶断开请求。</summary>
     public const ushort ButtonApDisconnect = 0x40;
     /// <summary>遥测状态 bit3：支持专用自动驾驶断开请求。</summary>
@@ -26,10 +26,15 @@ public static class Protocol
     public const byte SystemThrottleWriting = 0x20;
     public const byte SystemThrottleRearm = 0x40;
     public const int SampleLimitMs = 100, ControlLimitMs = 200, SessionLimitMs = 500;
+#if AIRYOKE_CHECKS
+    // 独立回环测试不能向正在使用的正式桥接发送测试包。
+    public const int Port = 39023;
+#else
     public const int Port = 9000;
+#endif
 
-    public const int StateSize = 38;
-    public const int TelemetrySize = 80;
+    public const int StateSize = 46;
+    public const int TelemetrySize = 122;
     public const int HandshakeSize = 6;
 
     // 状态包 flags 位
@@ -61,13 +66,13 @@ public static class Protocol
         int Session = 0,
         ushort SampleAgeMs = 0,
         ushort ControlAgeMs = 0,
-        int RequestId = 0)
+        int RequestId = 0, short Steering = 0, byte Command = 0, byte SteeringMode = 0, int CommandId = 0)
     {
         public bool Calibrated => (Flags & FlagCalibrated) != 0;
 
         /// <summary>手机是否正在写入推力目标。见 <see cref="FlagThrottleEngaged"/>。</summary>
         public bool ThrottleEngaged => (Flags & FlagThrottleEngaged) != 0;
-        public byte Aircraft => (byte)((Flags >> 3) & 3);
+        public byte Aircraft => (byte)(((Flags >> 3) & 3) | ((Flags >> 5) & 4));
 
         // 归一化到 −1..1，交给操纵输出层
         public float ElevatorNorm => Elevator / AxisMax;
@@ -106,7 +111,18 @@ public static class Protocol
         int AckSeq = 0,
         int EchoTimestampMs = 0,
         int AckRequestId = 0,
-        byte FlapsCount = 0);
+        byte FlapsCount = 0,
+        float SteerLimit = float.NaN,
+        float WheelAngle = float.NaN,
+        float SteerInput = float.NaN,
+        float GearNose = float.NaN,
+        float GearLeft = float.NaN,
+        float GearRight = float.NaN,
+        float Mach = float.NaN,
+        float Aoa = float.NaN,
+        float LoadG = float.NaN,
+        float TrimPct = float.NaN,
+        byte Ground = 0, byte SteeringStatus = 0);
 
     // ---------------- 状态包 ----------------
 
@@ -129,8 +145,12 @@ public static class Protocol
         BinaryPrimitives.WriteUInt16LittleEndian(dst.Slice(28, 2), s.SampleAgeMs);
         BinaryPrimitives.WriteUInt16LittleEndian(dst.Slice(30, 2), s.ControlAgeMs);
         BinaryPrimitives.WriteInt32LittleEndian(dst.Slice(32, 4), s.RequestId);
+        BinaryPrimitives.WriteInt16LittleEndian(dst[36..], s.Steering);
+        dst[38] = s.Command;
+        dst[39] = s.SteeringMode;
+        BinaryPrimitives.WriteInt32LittleEndian(dst[40..], s.CommandId);
         BinaryPrimitives.WriteUInt16LittleEndian(
-            dst.Slice(36, 2), Crc16(dst[..36]));
+            dst[44..], Crc16(dst[..44]));
 
         return StateSize;
     }
@@ -162,7 +182,9 @@ public static class Protocol
             Session: BinaryPrimitives.ReadInt32LittleEndian(src.Slice(24, 4)),
             SampleAgeMs: BinaryPrimitives.ReadUInt16LittleEndian(src.Slice(28, 2)),
             ControlAgeMs: BinaryPrimitives.ReadUInt16LittleEndian(src.Slice(30, 2)),
-            RequestId: BinaryPrimitives.ReadInt32LittleEndian(src.Slice(32, 4)));
+            RequestId: BinaryPrimitives.ReadInt32LittleEndian(src.Slice(32, 4)),
+            Steering: BinaryPrimitives.ReadInt16LittleEndian(src[36..]), Command: src[38], SteeringMode: src[39],
+            CommandId: BinaryPrimitives.ReadInt32LittleEndian(src[40..]));
 
         return true;
     }
@@ -201,8 +223,20 @@ public static class Protocol
         BinaryPrimitives.WriteInt32LittleEndian(dst.Slice(69, 4), t.EchoTimestampMs);
         BinaryPrimitives.WriteInt32LittleEndian(dst.Slice(73, 4), t.AckRequestId);
         dst[77] = t.FlapsCount;
+        BinaryPrimitives.WriteSingleLittleEndian(dst[78..], t.SteerLimit);
+        BinaryPrimitives.WriteSingleLittleEndian(dst[82..], t.WheelAngle);
+        BinaryPrimitives.WriteSingleLittleEndian(dst[86..], t.SteerInput);
+        BinaryPrimitives.WriteSingleLittleEndian(dst[90..], t.GearNose);
+        BinaryPrimitives.WriteSingleLittleEndian(dst[94..], t.GearLeft);
+        BinaryPrimitives.WriteSingleLittleEndian(dst[98..], t.GearRight);
+        BinaryPrimitives.WriteSingleLittleEndian(dst[102..], t.Mach);
+        BinaryPrimitives.WriteSingleLittleEndian(dst[106..], t.Aoa);
+        BinaryPrimitives.WriteSingleLittleEndian(dst[110..], t.LoadG);
+        BinaryPrimitives.WriteSingleLittleEndian(dst[114..], t.TrimPct);
+        dst[118] = t.Ground;
+        dst[119] = t.SteeringStatus;
         BinaryPrimitives.WriteUInt16LittleEndian(
-            dst.Slice(78, 2), Crc16(dst[..78]));
+            dst[120..], Crc16(dst[..120]));
 
         return TelemetrySize;
     }
@@ -242,7 +276,18 @@ public static class Protocol
             AckSeq: BinaryPrimitives.ReadInt32LittleEndian(src.Slice(65, 4)),
             EchoTimestampMs: BinaryPrimitives.ReadInt32LittleEndian(src.Slice(69, 4)),
             AckRequestId: BinaryPrimitives.ReadInt32LittleEndian(src.Slice(73, 4)),
-            FlapsCount: src[77]);
+            FlapsCount: src[77],
+            SteerLimit: BinaryPrimitives.ReadSingleLittleEndian(src[78..]),
+            WheelAngle: BinaryPrimitives.ReadSingleLittleEndian(src[82..]),
+            SteerInput: BinaryPrimitives.ReadSingleLittleEndian(src[86..]),
+            GearNose: BinaryPrimitives.ReadSingleLittleEndian(src[90..]),
+            GearLeft: BinaryPrimitives.ReadSingleLittleEndian(src[94..]),
+            GearRight: BinaryPrimitives.ReadSingleLittleEndian(src[98..]),
+            Mach: BinaryPrimitives.ReadSingleLittleEndian(src[102..]),
+            Aoa: BinaryPrimitives.ReadSingleLittleEndian(src[106..]),
+            LoadG: BinaryPrimitives.ReadSingleLittleEndian(src[110..]),
+            TrimPct: BinaryPrimitives.ReadSingleLittleEndian(src[114..]),
+            Ground: src[118], SteeringStatus: src[119]);
 
         return true;
     }

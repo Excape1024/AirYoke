@@ -69,8 +69,8 @@ internal static class FreshnessSelfTest
             var bytes = new byte[Protocol.TelemetrySize];
             var view = output.BuildTelemetry(88);
             Protocol.EncodeTelemetry(view, bytes);
-            Check(bytes.Length == 80 && bytes[2] == 7 && (bytes[3] & 0x70) == 0x50 &&
-                Protocol.TryDecodeTelemetry(bytes, out var decoded) && decoded == view, "协议七油门状态往返错误");
+            Check(bytes.Length == 122 && bytes[2] == 8 && (bytes[3] & 0x70) == 0x50 &&
+                Protocol.TryDecodeTelemetry(bytes, out var decoded) && decoded == view, "协议八油门状态往返错误");
             Console.WriteLine("2.2 输入时效、独立回中、油门写入确认、释放边沿与断流恢复自检通过");
             return true;
         }

@@ -180,7 +180,7 @@ class LinkManager(
                 val sampleAge = (time - snapshot.sampleAt).coerceIn(0, 65535).toInt()
                 val release = closing || controlAge > Protocol.CONTROL_LIMIT_MS
                 val probe = !acknowledged
-                var flags = snapshot.aircraft shl 3
+                var flags = Protocol.aircraftFlags(snapshot.aircraft)
                 if (snapshot.calibrated) flags = flags or Protocol.FLAG_CALIBRATED
                 if (probe) flags = flags or Protocol.FLAG_LINK_PROBE
                 else if (release) flags = flags or Protocol.FLAG_RELEASE
@@ -196,7 +196,10 @@ class LinkManager(
                     if (neutral || flags and Protocol.FLAG_THROTTLE_ENGAGED == 0) 0 else Protocol.axisToWire(snapshot.output.throttle),
                     if (neutral) 0 else snapshot.controls.buttons, if (neutral) 0 else snapshot.controls.aux,
                     time.toInt(), currentSession, sampleAge, controlAge,
-                    if (closing) releaseRequest else snapshot.request)
+                    if (closing) releaseRequest else snapshot.request,
+                        if (neutral) 0 else Protocol.axisToWire(snapshot.controls.steering),
+                        if (neutral) 0 else snapshot.controls.command, snapshot.controls.steeringMode,
+                        if (neutral) 0 else snapshot.controls.commandId)
                 if (policy.due(state, time)) {
                     Protocol.encodeState(state, packet)
                     writeAt = time

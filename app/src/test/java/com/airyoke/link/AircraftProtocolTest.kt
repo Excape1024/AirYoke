@@ -10,8 +10,8 @@ class AircraftProtocolTest {
     @Test fun `新协议完整往返且字节位置与桥接一致`() {
         val t = sample().copy(flapsCount = 9)
         val bytes = ByteArray(Protocol.TELEMETRY_SIZE)
-        assertEquals(80, Protocol.encodeTelemetry(t, bytes))
-        assertEquals(7, bytes[2].toInt())
+        assertEquals(122, Protocol.encodeTelemetry(t, bytes))
+        assertEquals(8, bytes[2].toInt())
         assertEquals(9, bytes[77].toInt())
         assertEquals(2, bytes[45].toInt())
         assertEquals(15, bytes[46].toInt())
@@ -53,10 +53,11 @@ class AircraftProtocolTest {
     }
 
     @Test fun `机模位不能污染校准和接管标志`() {
-        for (aircraft in 1..3) {
-            val state = Protocol.State(1, (aircraft shl 3) or 5, 0, 0, 0, 0, 0, 0, 0)
+        for (aircraft in 1..4) {
+            val state = Protocol.State(1, Protocol.aircraftFlags(aircraft) or 5, 0, 0, 0, 0, 0, 0, 0)
             val bytes = ByteArray(Protocol.STATE_SIZE); Protocol.encodeState(state, bytes)
             val back = Protocol.decodeState(bytes, bytes.size)!!
+            assertEquals(0, back.flags and Protocol.FLAG_YOKE_ENABLED)
             assertEquals(aircraft, back.aircraft); assertTrue(back.calibrated); assertTrue(back.throttleEngaged)
         }
     }

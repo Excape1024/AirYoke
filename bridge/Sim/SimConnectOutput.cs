@@ -26,7 +26,7 @@ namespace AirYoke.Bridge.Sim;
 /// 所以 [Apply] 只把最新一帧存下来（加锁），真正的发送与消息泵都在
 /// [PumpLoop] 这一个线程里做。
 /// </summary>
-public sealed class SimConnectOutput : ISimOutput
+public sealed partial class SimConnectOutput : ISimOutput
 {
     // ---- 事件 ID ----
     private const uint EvAileron = 1;
@@ -73,7 +73,7 @@ public sealed class SimConnectOutput : ISimOutput
     private const uint RequestTelemetry = 1;
 
     /// <summary>遥测字段数。顺序见 <see cref="DefineTelemetryFields"/>。</summary>
-    private const int TelemetryFieldCount = 15;
+    private const int TelemetryFieldCount = 33;
     private const int FieldFlapsCount = 14;
 
     private const int FieldSpoilers = 9;
@@ -208,6 +208,12 @@ public sealed class SimConnectOutput : ISimOutput
         Map(EvElevator, "AXIS_ELEVATOR_SET");
         Map(EvRudder, "AXIS_RUDDER_SET");
         Map(EvSteering, "AXIS_STEERING_SET");
+        Map(EvSteerSet, "STEERING_SET");
+        Map(EvNws, "NOSE_WHEEL_STEERING_LIMIT_SET");
+        Map(EvGearUp, "GEAR_UP");
+        Map(EvGearDown, "GEAR_DOWN");
+        Map(EvTrimUp, "ELEV_TRIM_UP");
+        Map(EvTrimDown, "ELEV_TRIM_DN");
         Map(EvThrottle, "AXIS_THROTTLE_SET");
         Map(EvThrottle1, "THROTTLE1_AXIS_SET_EX1");
         Map(EvThrottle2, "THROTTLE2_AXIS_SET_EX1");
@@ -286,6 +292,26 @@ public sealed class SimConnectOutput : ISimOutput
         ("SPOILERS ARMED", "Bool"),
         ("BRAKE PARKING INDICATOR", "Bool"),
         ("FLAPS NUM HANDLE POSITIONS", "Number"),
+        // 专属回读均为独立订阅，缺少其中一项不能使通用遥测失效。
+        ("NOSEWHEEL MAX STEERING ANGLE", "Degrees"),
+        // 使用本机游戏外部模型 c_wheel 动画绑定的第零个起落架接地点。
+        ("GEAR STEER ANGLE:0", "Degrees"),
+        ("STEER INPUT CONTROL", "Percent Over 100"),
+        ("GEAR CENTER POSITION", "Percent Over 100"),
+        ("GEAR LEFT POSITION", "Percent Over 100"),
+        ("GEAR RIGHT POSITION", "Percent Over 100"),
+        ("AIRSPEED MACH", "Mach"),
+        ("INCIDENCE ALPHA", "Degrees"),
+        ("G FORCE", "GForce"),
+        ("ELEVATOR TRIM PCT", "Percent Over 100"),
+        ("SIM ON GROUND", "Bool"),
+        ("GENERAL ENG THROTTLE LEVER POSITION:2", "Percent Over 100"),
+        ("TURB ENG N1:1", "Percent"),
+        ("TURB ENG N1:2", "Percent"),
+        ("GROUND VELOCITY", "Knots"),
+        ("GEAR CENTER STEER ANGLE", "Degrees"),
+        ("RUDDER POSITION", "Percent Over 100"),
+        ("RUDDER PEDAL POSITION", "Percent Over 100"),
     };
 
     // ---------------- 发送 ----------------
@@ -355,6 +381,14 @@ public sealed class SimConnectOutput : ISimOutput
             if (expired) return;
         }
 
+        bool f18 = state.Aircraft == AircraftProfile.F18;
+        if (state.Aircraft > AircraftProfile.F18 || f18 && !_aircraftTelemetry.IsF18)
+        {
+            ReleaseMomentary();
+            _lastButtons = 0;
+            return;
+        }
+        if (f18) ApplyPanel(state);
         // 姿态与触控分开到期。仅在写入状态切换时发送一次回中。
         bool yokeWriting = elapsed + state.SampleAgeMs <= Protocol.SampleLimitMs &&
             state.Calibrated && (state.Session == 0 || (state.Flags & Protocol.FlagYokeEnabled) != 0);
@@ -368,10 +402,13 @@ public sealed class SimConnectOutput : ISimOutput
         if (rudderWriting || _rudderWriting) SendAxis(EvRudder, rudderWriting ? -state.RudderNorm : 0);
         _rudderWriting = rudderWriting;
 
-        // 通用机型可能使用独立前轮轴。该轴正值向右，与手机同号，不能沿用方向舵的反号。
-        bool steeringWriting = state.Aircraft == AircraftProfile.Generic && rudderWriting;
-        if (steeringWriting || _steeringWriting) SendSteering(steeringWriting ? state.RudderNorm : 0);
-        _steeringWriting = steeringWriting;
+        if (f18 || state.Aircraft == AircraftProfile.Generic && _aircraftTelemetry.IsF18)
+            ApplySteering(state, f18 ? state.Steering / Protocol.AxisMax : state.RudderNorm, now);
+        else
+        {
+            bool steeringWriting = state.Aircraft == AircraftProfile.Generic && rudderWriting;
+            WriteSteering(steeringWriting ? state.RudderNorm : 0, EvSteering);
+        }
 
         _throttleFailed = false;
         bool writing = false;
@@ -403,8 +440,12 @@ public sealed class SimConnectOutput : ISimOutput
         }
         else if (state.ThrottleEngaged && !_requireThrottleRelease)
         {
-            SendThrottle(state.ThrottleNorm);
-            writing = true;
+            if (f18 && !F18LeversReady()) _requireThrottleRelease = true;
+            else
+            {
+                SendThrottle(f18 ? Math.Max(0, state.ThrottleNorm) : state.ThrottleNorm);
+                writing = true;
+            }
         }
         else if (_inReverse) SendThrottle(0f);
 
@@ -437,7 +478,7 @@ public sealed class SimConnectOutput : ISimOutput
             if ((state.Buttons & 0x4000) != 0)
             {
                 int index = (state.Aux >> 10) & 63;
-                if (state.Aircraft == AircraftProfile.Generic)
+                if (state.Aircraft is AircraftProfile.Generic or AircraftProfile.F18)
                 {
                     int count = ReadFlapsCount();
                     if (count >= 2 && index < count)
@@ -470,8 +511,7 @@ public sealed class SimConnectOutput : ISimOutput
         }
         if (_yokeWriting) { SendAxis(EvAileron, 0); SendAxis(EvElevator, 0); }
         if (_rudderWriting) SendAxis(EvRudder, 0);
-        if (_steeringWriting) SendSteering(0);
-        _steeringWriting = false;
+        WriteSteering(0, _steerEvent);
         _yokeWriting = false; _rudderWriting = false;
     }
 
@@ -582,6 +622,15 @@ public sealed class SimConnectOutput : ISimOutput
         int result = SimConnectApi.SimConnect_TransmitClientEvent(
             _handle, SimConnectApi.OBJECT_ID_USER, eventId, data, 0,
             SimConnectApi.EVENT_FLAG_GROUPID_IS_PRIORITY);
+        if (!SimConnectApi.Succeeded(result) && eventId is >= EvSteering and <= EvTrimDown)
+        {
+            if (_clock() - _lastPanelError > 1000)
+            {
+                _log($"模拟器事件 {eventId} 提交失败 0x{result:X8}");
+                _lastPanelError = _clock();
+            }
+            if (eventId is EvSteering or EvSteerSet) _steerStatus = 4;
+        }
         if (!SimConnectApi.Succeeded(result) && eventId is EvThrottle or EvThrottle1 or EvThrottle2 or
             EvThrottleDecr or EvThrottleIncr or EvReverseHold)
         {
@@ -605,12 +654,12 @@ public sealed class SimConnectOutput : ISimOutput
             for (int i = 0; i < TelemetryFieldCount; i++)
             {
                 f[i] = _telemetry[i];
-                if (i != FieldThrottleLever && i != FieldAutothrottle && i != FieldFlapsCount)
+                if (i < 15 && i != FieldThrottleLever && i != FieldAutothrottle && i != FieldFlapsCount)
                     complete &= _telemetryTimes[i] != 0 && _clock() - _telemetryTimes[i] < 1500;
             }
         }
 
-        return new Protocol.Telemetry(
+        var result = new Protocol.Telemetry(
             Seq: seq,
             AirspeedKt: (float)f[0],
             AltitudeFt: (float)f[1],
@@ -630,7 +679,8 @@ public sealed class SimConnectOutput : ISimOutput
                 | (f[12] > .5 ? 2 : 0) | (f[13] > .5 ? 4 : 0)),
             Aircraft: selected, EngineFlags: selected != AircraftProfile.Generic && (IsConnected || _eventSink != null) ? engine.Flags : (byte)0,
             ThrottlePos2: engine.Right, N1Left: engine.N1Left, N1Right: engine.N1Right, EngineAgeMs: engine.Age,
-            FlapsCount: selected == AircraftProfile.Generic ? (byte)ReadFlapsCount() : (byte)5);
+            FlapsCount: selected is AircraftProfile.Generic or AircraftProfile.F18 ? (byte)ReadFlapsCount() : (byte)5);
+        return selected == AircraftProfile.F18 ? AddPanel(result) : result;
     }
 
     private int ReadFlapsCount()
@@ -652,6 +702,8 @@ public sealed class SimConnectOutput : ISimOutput
         _requireThrottleRelease = true;
         _inReverse = false; _customReverse = false; _braking = false;
         _steeringWriting = false;
+        _steerStatus = 0;
+        _steerStarted = 0;
         _yokeWriting = false; _rudderWriting = false; _apDisconnectActive = false; _lastButtons = 0;
         Interlocked.Exchange(ref _aircraftReadyAfter, _clock() + 500);
     }
@@ -675,6 +727,8 @@ public sealed class SimConnectOutput : ISimOutput
             Interlocked.Exchange(ref _throttleValidThrough, -1);
             _inReverse = false; _braking = false;
             _steeringWriting = false;
+            _steerStatus = 0;
+            _steerStarted = 0;
             _customReverse = false; _requireThrottleRelease = true;
             _aircraftTelemetry.Reset();
             _log("模拟器已退出，等待重新连接。");

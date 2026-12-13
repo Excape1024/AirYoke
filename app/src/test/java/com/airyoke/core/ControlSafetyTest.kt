@@ -123,13 +123,13 @@ class ControlSafetyTest {
         assertEquals(State.STOPPED, monitor.update(1202, true, null))
     }
 
-    @Test fun protocolSevenMaintains80BytesIncludingStatusBits() {
+    @Test fun protocolEightMaintainsStatusBits() {
         for (flags in listOf(0x10, 0x30, 0x50)) {
             val source = packet(12, flags)
             val bytes = ByteArray(Protocol.TELEMETRY_SIZE)
             Protocol.encodeTelemetry(source, bytes)
-            assertEquals(80, bytes.size)
-            assertEquals(7, bytes[2].toInt())
+            assertEquals(122, bytes.size)
+            assertEquals(8, bytes[2].toInt())
             assertEquals(flags or 1, bytes[3].toInt())
             assertEquals(source, Protocol.decodeTelemetry(bytes, bytes.size))
         }

@@ -64,7 +64,7 @@ public sealed class BluetoothServer : IDisposable
                 own.ReceiveTimeout = 3000;
                 _client = own;
                 Remote = "已配对手机";
-                _log("蓝牙连接建立，等待协议七握手");
+                _log("蓝牙连接建立，等待协议八握手");
                 var decoder = new StateStreamDecoder();
                 var bytes = new byte[1024];
                 while (!_stop.IsCancellationRequested && ReferenceEquals(_client, own))

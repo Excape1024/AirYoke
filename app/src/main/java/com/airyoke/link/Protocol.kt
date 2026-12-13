@@ -16,8 +16,9 @@ object Protocol {
     /** 包魔数，用来在混杂的 UDP 流量里识别自己的包。 */
     const val MAGIC = 0xA1C0
 
-    /** 协议七：追加实际襟翼档位数，通用机模使用编号三。 */
-    const val VERSION = 7
+    /** 协议八：机型高位使用标志第七位，保留体感和释放位。 */
+    const val VERSION = 8
+    fun aircraftFlags(id: Int): Int = ((id and 3) shl 3) or ((id and 4) shl 5)
 
     /** 状态包按键 bit6：只断开自动驾驶，绝不切换为接通。 */
     const val BUTTON_AP_DISCONNECT = 0x40
@@ -34,10 +35,10 @@ object Protocol {
     const val PORT = 9000
 
     /** 手机 → PC 的状态包长度。 */
-    const val STATE_SIZE = 38
+    const val STATE_SIZE = 46
 
     /** PC → 手机 的遥测包长度。 */
-    const val TELEMETRY_SIZE = 80
+    const val TELEMETRY_SIZE = 122
     const val ENGINE_LEVERS_VALID = 1
     const val ENGINE_N1_VALID = 2
     const val ENGINE_CONTROL_READY = 4
@@ -118,13 +119,14 @@ object Protocol {
         val sampleAgeMs: Int = 0,
         val controlAgeMs: Int = 0,
         val requestId: Int = 0,
+        val steering: Int = 0, val command: Int = 0, val steeringMode: Int = 0, val commandId: Int = 0,
     ) {
         /** 已完成校准。未校准时桥接程序拒绝输出，避免飞机乱动。 */
         val calibrated: Boolean get() = (flags and FLAG_CALIBRATED) != 0
 
         /** 手机是否正在写入推力目标。见 [FLAG_THROTTLE_ENGAGED]。 */
         val throttleEngaged: Boolean get() = (flags and FLAG_THROTTLE_ENGAGED) != 0
-        val aircraft: Int get() = (flags ushr 3) and 3
+        val aircraft: Int get() = ((flags ushr 3) and 3) or ((flags ushr 5) and 4)
     }
 
     /**
@@ -149,6 +151,10 @@ object Protocol {
         i = putU16(out, i, state.sampleAgeMs)
         i = putU16(out, i, state.controlAgeMs)
         i = putI32(out, i, state.requestId)
+        i = putI16(out, i, state.steering)
+        out[i++] = state.command.toByte()
+        out[i++] = state.steeringMode.toByte()
+        i = putI32(out, i, state.commandId)
         val crc = crc16(out, offset, i - offset)
         i = putU16(out, i, crc)
         return i - offset
@@ -183,7 +189,8 @@ object Protocol {
         val requestId = readI32(buf, i)
 
         return State(seq, flags, elevator, aileron, rudder, throttle, buttons, aux, timestampMs,
-            session, sampleAgeMs, controlAgeMs, requestId)
+            session, sampleAgeMs, controlAgeMs, requestId,
+            readI16(buf, i + 4), buf[i + 6].toInt() and 255, buf[i + 7].toInt() and 255, readI32(buf, i + 8))
     }
 
     // ================= 遥测包（PC → 手机） =================
@@ -220,6 +227,17 @@ object Protocol {
         val echoTimestampMs: Int = 0,
         val ackRequestId: Int = 0,
         val flapsCount: Int = 0,
+        val steerLimit: Float = Float.NaN,
+        val wheelAngle: Float = Float.NaN,
+        val steerInput: Float = Float.NaN,
+        val gearNose: Float = Float.NaN,
+        val gearLeft: Float = Float.NaN,
+        val gearRight: Float = Float.NaN,
+        val mach: Float = Float.NaN,
+        val aoa: Float = Float.NaN,
+        val loadG: Float = Float.NaN,
+        val trimPct: Float = Float.NaN,
+        val ground: Int = 0, val steeringStatus: Int = 0,
     )
 
     fun encodeTelemetry(t: Telemetry, out: ByteArray, offset: Int = 0): Int {
@@ -252,6 +270,18 @@ object Protocol {
         i = putI32(out, i, t.echoTimestampMs)
         i = putI32(out, i, t.ackRequestId)
         out[i++] = t.flapsCount.toByte()
+        i = putF32(out, i, t.steerLimit)
+        i = putF32(out, i, t.wheelAngle)
+        i = putF32(out, i, t.steerInput)
+        i = putF32(out, i, t.gearNose)
+        i = putF32(out, i, t.gearLeft)
+        i = putF32(out, i, t.gearRight)
+        i = putF32(out, i, t.mach)
+        i = putF32(out, i, t.aoa)
+        i = putF32(out, i, t.loadG)
+        i = putF32(out, i, t.trimPct)
+        out[i++] = t.ground.toByte()
+        out[i++] = t.steeringStatus.toByte()
         val crc = crc16(out, offset, i - offset)
         i = putU16(out, i, crc)
         return i - offset
@@ -299,6 +329,17 @@ object Protocol {
             buf[offset + 3].toInt() and 0xFF,
             aircraft, engineFlags, throttlePos2, n1Left, n1Right, engineAgeMs,
             ackSession, ackSeq, echoTimestampMs, ackRequestId, flapsCount,
+            steerLimit = readF32(buf, i + 1),
+            wheelAngle = readF32(buf, i + 5),
+            steerInput = readF32(buf, i + 9),
+            gearNose = readF32(buf, i + 13),
+            gearLeft = readF32(buf, i + 17),
+            gearRight = readF32(buf, i + 21),
+            mach = readF32(buf, i + 25),
+            aoa = readF32(buf, i + 29),
+            loadG = readF32(buf, i + 33),
+            trimPct = readF32(buf, i + 37),
+            ground = buf[i + 41].toInt() and 255, steeringStatus = buf[i + 42].toInt() and 255,
         )
     }
 
