@@ -2,19 +2,24 @@
 
 **横握手机，左右倾斜控制横滚，前后倾斜控制俯仰。** 用拇指调整油门、方向舵、襟翼和刹车。AirYoke 通过蓝牙或 USB 连接 Windows 电脑，由 SimConnect 把操纵输入传给《微软模拟飞行 2020》。
 
-## 下载 AirYoke 2.3
+## 下载 AirYoke
 
 需要 **Android 13 或更高版本**、**Windows 10/11 x64** 和 **MSFS 2020**。请下载同一行的两个文件。
 
 | 版本 | 安卓手机 | Windows 电脑 |
 | :--- | :--- | :--- |
-| [**2.3 最新版**](https://github.com/Excape1024/AirYoke/releases/tag/v2.3) | [下载 APK](https://github.com/Excape1024/AirYoke/releases/download/v2.3/AirYoke-v2.3-preview.apk) | [便携 ZIP](https://github.com/Excape1024/AirYoke/releases/download/v2.3/AirYoke-v2.3-preview-Windows-x64.zip) |
+| [**2.3 推荐版**](https://github.com/Excape1024/AirYoke/releases/tag/v2.3) | [下载 APK](https://github.com/Excape1024/AirYoke/releases/download/v2.3/AirYoke-v2.3-preview.apk) | [便携 ZIP](https://github.com/Excape1024/AirYoke/releases/download/v2.3/AirYoke-v2.3-preview-Windows-x64.zip) |
+| [**2.3.5 测试版 · A32NX**](https://github.com/Excape1024/AirYoke/releases/tag/v2.3.5-preview) | [下载 APK](https://github.com/Excape1024/AirYoke/releases/download/v2.3.5-preview/AirYoke-v2.3.5-preview.apk) | [便携 ZIP](https://github.com/Excape1024/AirYoke/releases/download/v2.3.5-preview/AirYoke-v2.3.5-preview-Windows-x64.zip) |
 | [**2.2 预览版**](https://github.com/Excape1024/AirYoke/releases/tag/v2.2-preview) | [下载 APK](https://github.com/Excape1024/AirYoke/releases/download/v2.2-preview/AirYoke-v2.2-preview.apk) | [便携 ZIP](https://github.com/Excape1024/AirYoke/releases/download/v2.2-preview/AirYoke-v2.2-preview-Windows-x64.zip) |
 | [**2.1 正式版**](https://github.com/Excape1024/AirYoke/releases/tag/v2.1) | [下载 APK](https://github.com/Excape1024/AirYoke/releases/download/v2.1/AirYoke-v2.1.apk) | [便携 ZIP](https://github.com/Excape1024/AirYoke/releases/download/v2.1/AirYoke-v2.0.1-portable-Windows-x64.zip) |
 
-**首次使用请选择 2.3，手机和电脑一起更新。** 两端采用协议八，无法与 2.2 或更早的程序混用。为保留实测通过的原始文件，安装包名称仍含 `preview`，手机上显示「AirYoke 2.3 测试版」。安装后可与旧版共存，请一次只运行一套。
+**一般使用推荐 2.3。** 为保留实测通过的原始文件，2.3 安装包名称仍含 `preview`，手机上显示「AirYoke 2.3 测试版」。请配套使用同一版本的手机和电脑程序。
 
-[安装与回退](更新说明-2.3.md) · [2.3 文件校验](https://github.com/Excape1024/AirYoke/releases/download/v2.3/SHA256SUMS.txt) · [版本规划](docs/版本规划.md) · [全部版本](https://github.com/Excape1024/AirYoke/releases)
+**使用 FlyByWire A32NX 时遇到襟翼跳档、收不回或驻车不同步？** 可试用 2.3.5。新版按座舱手柄位置显示，单独标出待确认的操作。请从系统托盘退出旧桥接，**手机和电脑同时换成 2.3.5**，再选择「FlyByWire · A32NX 稳定版」。真机蓝牙与游戏联调尚待验证。
+
+[2.3.5 安装与测试步骤](更新说明-2.3.5.md) · [2.3.5 文件校验](https://github.com/Excape1024/AirYoke/releases/download/v2.3.5-preview/SHA256SUMS.txt) · [2.3.5 源码](https://github.com/Excape1024/AirYoke/tree/v2.3.5-preview)
+
+[2.3 安装与回退](更新说明-2.3.md) · [2.3 文件校验](https://github.com/Excape1024/AirYoke/releases/download/v2.3/SHA256SUMS.txt) · [版本规划](docs/版本规划.md) · [全部版本](https://github.com/Excape1024/AirYoke/releases)
 
 ## 2.3 新增 F/A-18E 专用模式
 
@@ -34,7 +39,7 @@
 
 ## 第一次连接
 
-1. **启动电脑桥接。** 将 ZIP 完整解压到独立文件夹，运行 `Windows-2.3/AirYoke.Bridge.exe`。如果正在用旧版，先从系统托盘退出。
+1. **启动电脑桥接。** 如果正在用旧版，先从系统托盘退出。将 ZIP 完整解压到独立文件夹，运行对应版本目录中的 `AirYoke.Bridge.exe`，核对窗口左下角的版本号。
 2. **安装手机 APK。** 在系统设置中配对手机和电脑，再打开 AirYoke，点击「连接」选择蓝牙电脑。也可以接上数据线，开启 USB 网络共享。
 3. **检查连接。** 在电脑「诊断与记录」中开启空转诊断，确认能收到手机输入。空转模式不会操纵模拟器，检查完请切回正式模式。
 4. **校准后再起飞。** 进入 MSFS 2020 的地面场景，在手机上选择对应机型，自然横握并点击「校准」。小幅倾斜手机，核对舵面方向，再检查刹车与油门。
