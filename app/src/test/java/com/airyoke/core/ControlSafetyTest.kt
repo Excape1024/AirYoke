@@ -11,6 +11,59 @@ class ControlSafetyTest {
         seq, 0f, 0f, 0f, 0f, 0f, 0f, false, 0, false, 100, 0f, 0f, false,
         systemFlags = flags or 1, aircraft = 3, ackSession = 321, echoTimestampMs = 1000)
 
+    private fun fbwPacket() = packet(12, 0x9D).copy(aircraft = AircraftType.FLYBYWIRE.wireId,
+        flapsIndex = 0, flapsCount = 5, engineFlags = 0xE0)
+
+    @Test fun fbwHandlesUseOnlyDedicatedFeedback() {
+        val t = fbwPacket()
+        for (index in 0..4) {
+            val handles = FbwHandles.read(t.copy(flapsIndex = index), 499)
+            assertEquals(index, handles.flaps)
+            assertEquals(true, handles.parking)
+            assertTrue(handles.flapsConfirmed && handles.parkingConfirmed)
+        }
+        val old = t.copy(systemFlags = 0x1D, flapsIndex = 2)
+        for (invalid in listOf(old, t.copy(aircraft = 1), t.copy(systemFlags = 0x80),
+            t.copy(engineFlags = 0xF0), null)) assertEquals(FbwHandles(), FbwHandles.read(invalid, 0))
+        assertEquals(FbwHandles(), FbwHandles.read(t, 500))
+        assertEquals(FbwHandles(), FbwHandles.read(t, -1))
+        for (invalid in listOf(t.copy(flapsIndex = 5), t.copy(flapsIndex = 255), t.copy(flapsCount = 0))) {
+            assertEquals(FbwHandles(null, true, false, true), FbwHandles.read(invalid, 0))
+        }
+        assertEquals(FbwHandles(0, null, true, false), FbwHandles.read(t.copy(engineFlags = 0xC0), 0))
+    }
+
+    @Test fun fbwConfirmationRequiresNewSampleForEachHandle() {
+        val req = AuxiliaryRequest<Int>("襟翼")
+        val park = AuxiliaryRequest<Boolean>("驻车")
+        req.request(0, 1000, 20)
+        park.request(true, 1000, 20)
+        fun receive(ms: Int, seq: Int, flags: Int, index: Int, echo: Int = ms) {
+            val h = FbwHandles.read(fbwPacket().copy(engineFlags = flags, flapsIndex = index), 0)
+            req.update(ms.toLong(), seq, h.flaps, echo, h.flapsConfirmed)
+            park.update(ms.toLong(), seq, h.parking, echo, h.parkingConfirmed)
+        }
+        receive(1010, 21, 0x20, 0)
+        receive(1020, 22, 0xE0, 0, 999)
+        assertTrue(req.waiting && park.waiting)
+        receive(1100, 23, 0xA0, 2)
+        assertTrue(req.waiting)
+        assertFalse(park.waiting)
+        receive(1200, 24, 0x60, 2)
+        assertTrue(req.waiting)
+        receive(1250, 25, 0x60, 0)
+        assertFalse(req.waiting)
+        park.request(false, 1300, 25)
+        park.request(true, 1350, 26)
+        receive(1360, 27, 0xA0, 0, 1349)
+        assertEquals(true, park.outgoing(1360))
+        receive(1400, 28, 0x20, 0)
+        assertTrue(park.waiting)
+        receive(2150, 29, 0x20, 0)
+        assertTrue(park.failed(2150))
+        assertNull(park.outgoing(2150))
+    }
+
     @Test fun sameOrEarlierFrameCannotCompleteRequest() {
         val req = AuxiliaryRequest<Boolean>("驻车")
         req.request(false, 100, 50)

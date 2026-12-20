@@ -20,7 +20,7 @@ class BluetoothLink(context: Context, private val receive: (Protocol.Telemetry) 
     val ready: Boolean get() = socket?.isConnected == true
 
     @SuppressLint("MissingPermission")
-    fun connect(address: String?, timeoutMs: Long = 2200): Boolean {
+    fun connect(address: String?, timeoutMs: Long = 3500): Boolean {
         if (address.isNullOrBlank()) return false
         close()
         var own: BluetoothSocket? = null
@@ -28,16 +28,21 @@ class BluetoothLink(context: Context, private val receive: (Protocol.Telemetry) 
         return try {
             val radio = adapter ?: return false
             if (!radio.isEnabled) { message = "请开启手机蓝牙"; return false }
-            radio.cancelDiscovery()
+            // 手机正在扫描时再停止扫描，避免每次重试都打断系统蓝牙操作。
+            if (radio.isDiscovering) radio.cancelDiscovery()
             own = radio.getRemoteDevice(address).createRfcommSocketToServiceRecord(SERVICE_ID)
             val candidate = own
             socket = candidate
             thread(name = "bluetooth-connect-timeout", isDaemon = true) {
-                if (!done.await(timeoutMs, TimeUnit.MILLISECONDS)) close(candidate)
+                if (!done.await(timeoutMs, TimeUnit.MILLISECONDS)) {
+                    synchronized(done) {
+                        if (done.count != 0L) close(candidate)
+                    }
+                }
             }
             candidate.connect()
-            done.countDown()
-            if (socket !== candidate) return false
+            synchronized(done) { done.countDown() }
+            if (socket !== candidate || !candidate.isConnected) { close(candidate); return false }
             message = "蓝牙已连接，等待协议握手"
             thread(name = "bluetooth-receive", isDaemon = true) {
                 val decoder = TelemetryStreamDecoder()
@@ -49,6 +54,7 @@ class BluetoothLink(context: Context, private val receive: (Protocol.Telemetry) 
                         decoder.feed(bytes, count) { if (socket === candidate) receive(it) }
                     }
                 } catch (e: IOException) { if (socket === candidate) Log.i("BluetoothLink", "蓝牙接收结束", e) }
+                catch (e: SecurityException) { Log.w("BluetoothLink", "蓝牙权限已变化", e) }
                 finally { close(candidate) }
             }
             true
@@ -67,10 +73,14 @@ class BluetoothLink(context: Context, private val receive: (Protocol.Telemetry) 
         val own = socket ?: return false
         return try { own.outputStream.write(bytes); true }
         catch (e: IOException) { Log.i("BluetoothLink", "蓝牙发送失败", e); close(own); false }
+        catch (e: SecurityException) { Log.w("BluetoothLink", "蓝牙权限已变化", e); close(own); false }
     }
     fun close() { socket?.let { close(it) } }
     private fun close(own: BluetoothSocket) {
-        synchronized(this) { if (socket === own) socket = null }
+        synchronized(this) {
+            if (socket !== own) return
+            socket = null
+        }
         try { own.close() } catch (e: IOException) { Log.w("BluetoothLink", "关闭蓝牙连接失败", e) }
     }
     companion object { val SERVICE_ID: UUID = UUID.fromString("90ce5a10-7418-4a8e-9c5c-d147b92a2000") }

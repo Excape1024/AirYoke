@@ -17,6 +17,7 @@ public sealed class BridgeRuntime : IAsyncDisposable
     private readonly ConcurrentQueue<string> _logs = new();
     private readonly bool _dryRun, _bluetoothEnabled, _wiredEnabled, _startAdb;
     private ISimOutput? _sim;
+    internal string TouchReadback => _sim is SimConnectOutput sim ? sim.TouchReadback() : "";
     private Task? _task;
     private long _received;
     private int _forceFeedback;

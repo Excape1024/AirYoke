@@ -8,11 +8,12 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.airyoke"
+        // 延续液态玻璃 R5 的应用标识，支持保留原配置升级。
+        applicationId = "com.airyoke.glass24r5"
         minSdk = 33
         targetSdk = 35
-        versionCode = 24
-        versionName = "2.3"
+        versionCode = 34
+        versionName = "3.0"
     }
 
     buildTypes {
@@ -32,10 +33,10 @@ android {
                 "proguard-rules.pro",
             )
         }
-        // 独立的预览包，不需要旧版本的签名密钥，也不覆盖既有安装。
+        // 预览包与正式版独立安装。
         create("preview") {
             initWith(getByName("release"))
-            applicationIdSuffix = ".preview23"
+            applicationIdSuffix = ".preview"
             versionNameSuffix = "-preview"
             matchingFallbacks += "release"
         }
@@ -58,7 +59,7 @@ android {
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
-    // material 只为 Theme.Material3.* 主题；界面全部是自绘 View + 原生控件，
+    // material 只为 Theme.Material3.* 主题；座舱采用系统浏览器内核绘制，飞控触摸由原生层处理，
     // 所以 R8 能把 Material 里绝大部分剥掉。
     implementation("com.google.android.material:material:1.12.0")
 

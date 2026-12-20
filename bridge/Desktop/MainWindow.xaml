@@ -43,7 +43,7 @@
      <Button x:Name="DiagnosticsNav" Content="诊断与记录" Click="DiagnosticsClick" Background="Transparent"/>
     </StackPanel>
     <StackPanel Grid.Row="2">
-     <TextBlock Text="桌面桥接 · 2.3" Foreground="#A4B4CA" FontSize="12"/>
+     <TextBlock Text="桌面桥接 · 2.3.5" Foreground="#A4B4CA" FontSize="12"/>
      <TextBlock Text="蓝牙优先 · 有线回退" Foreground="#687C96" FontSize="11" Margin="0,7,0,0"/>
     </StackPanel>
    </Grid>

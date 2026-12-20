@@ -1,45 +1,83 @@
 package com.airyoke.ui
 
-import android.graphics.Color
+import android.content.Context
+import android.view.Choreographer
+import android.view.View
+import android.view.ViewGroup
+import com.airyoke.ui.theme.*
+import kotlin.math.exp
 
-/**
- * 界面配色，全部预先解析成 int。
- *
- * 之所以要单独提出来：`Color.parseColor` 每次调用都要解析一遍字符串。
- * 之前这些颜色直接写在 `onDraw` 里，等于**每帧解析几十次颜色字符串** ——
- * 在 60fps 下就是每秒上千次无谓的解析和短命字符串分配。
- */
-internal object Palette {
+/** 外观即时生效，独立于必须明确保存的操纵草稿。 */
+internal object Palette : Choreographer.FrameCallback {
+    var theme = FlClashTheme()
+        private set
+    var p = theme.colors()
+        private set
+    var optics = Optics(theme.clarity,p.darkness)
+        private set
+    private var from = p
+    private var to = p
+    private var start = 0L
+    private val roots = mutableSetOf<View>()
+    private const val FILE = "airyoke.glass.theme.v1"
+    fun attach(root: View) {
+        if (roots.isEmpty()) {
+            val s = root.context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            theme = FlClashTheme(Brightness.entries.getOrNull(s.getInt("brightness",0)) ?: Brightness.LIGHT,
+                ColorStyle.entries.getOrNull(s.getInt("style",0)) ?: ColorStyle.VIVID,
+                Seed.entries.getOrNull(s.getInt("seed",0)) ?: Seed.BLUE, s.getBoolean("glass",true),
+                s.getInt("clarity",82).coerceIn(0,100))
+            p = theme.colors()
+            to = p
+            optics = Optics(theme.clarity,p.darkness)
+        }
+        roots.add(root)
+        refresh(root)
+    }
+    fun detach(root: View) {
+        roots.remove(root)
+        if (roots.isEmpty()) Choreographer.getInstance().removeFrameCallback(this)
+    }
+    fun change(value: FlClashTheme, persist: Boolean = true) {
+        theme = value
+        if (persist) save()
+        val target = value.colors()
+        if (target != to) {
+            from = p
+            to = target
+            start = System.nanoTime()
+            Choreographer.getInstance().apply { removeFrameCallback(this@Palette); postFrameCallback(this@Palette) }
+        }
+        update()
+    }
+    fun save() {
+        val s = roots.firstOrNull()?.context?.getSharedPreferences(FILE,Context.MODE_PRIVATE) ?: return
+        s.edit().putInt("brightness",theme.brightness.ordinal).putInt("style",theme.style.ordinal)
+            .putInt("seed",theme.seed.ordinal).putBoolean("glass",theme.glass)
+            .putInt("clarity",theme.clarity).apply()
+    }
+    override fun doFrame(frameTimeNanos: Long) {
+        val t = (frameTimeNanos-start).coerceAtLeast(0) / 1e9f
+        p = if (t >= .34f) to else from.blend(to, 1f-exp(-t/.085f))
+        update()
+        if (p != to && roots.isNotEmpty()) Choreographer.getInstance().postFrameCallback(this)
+    }
+    private fun update() {
+        optics = Optics(theme.clarity,p.darkness)
+        roots.forEach { refresh(it) }
+    }
+    private fun refresh(view: View) {
+        (view as? Themed)?.recolor()
+        view.invalidate()
+        if (view is ViewGroup) for (i in 0 until view.childCount) refresh(view.getChildAt(i))
+    }
 
-    /** 座舱底色。需与 `colors.xml` 里的 `cockpit_background` 保持一致。 */
-    val Background = Color.parseColor("#0B141C")
-
-    // 文字
-    val Label = Color.parseColor("#CFD8DC")
-    val Value = Color.WHITE
-    val Muted = Color.parseColor("#78909C")
-    val LabelText = Color.parseColor("#ECEFF1")
-    val ScaleText = Color.parseColor("#90A4AE")
-
-    // 轨道与刻度
-    val Track = Color.parseColor("#1E2A33")
-    val Center = Color.parseColor("#607D8B")
-    val Tick = Color.parseColor("#546E7A")
-    val Idle = Color.parseColor("#546E7A")
-
-    // 语义色：越界/方向用冷暖区分，一眼能看出在哪一侧
-    val Positive = Color.parseColor("#4FC3F7")
-    val Negative = Color.parseColor("#FF8A65")
-    val Throttle = Color.parseColor("#66BB6A")
-    val Reverse = Color.parseColor("#FFB74D")
-    val Detent = Color.parseColor("#FFB74D")
-
-    // 人工地平仪
-    val Sky = Color.parseColor("#1F6FA8")
-    val Ground = Color.parseColor("#7A5326")
-    val Bezel = Color.parseColor("#37474F")
-    val Aircraft = Color.parseColor("#FFB74D")
-
-    /** 未校准遮罩。 */
-    val Scrim = Color.parseColor("#B3000000")
+    val Label get() = p.ink
+    val Value get() = p.ink
+    val Muted get() = p.muted
+    val Track get() = p.inset
+    val Idle get() = p.muted
+    val Positive get() = p.primary
+    val Negative get() = p.amber
 }
+internal interface Themed { fun recolor() }

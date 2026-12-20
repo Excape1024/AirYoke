@@ -9,7 +9,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>AirYoke.Bridge</AssemblyName>
-    <Version>2.3.0</Version>
+    <Version>2.3.5</Version>
+    <InformationalVersion>2.3.5-preview</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <RootNamespace>AirYoke.Bridge</RootNamespace>
     <InvariantGlobalization>true</InvariantGlobalization>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>

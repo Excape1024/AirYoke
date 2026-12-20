@@ -3,6 +3,9 @@ package com.airyoke.ui
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import com.airyoke.ui.theme.alpha
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -112,12 +115,55 @@ class AttitudeIndicatorView @JvmOverloads constructor(
      */
     private val pitchLabels = Array(10) { (it * 10).toString() }
 
+    private val rim = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var sheen: Shader? = null
+    private var previousRadius = 0f
+    private fun dialRadius(): Float {
+        val d = resources.displayMetrics.density
+        val available = min(width,height)*.5f-7*d
+        val heroHeight = (parent as? View)?.height ?: height
+        return minOf(available,heroHeight*.285f,106*d)
+    }
+    private var pulseStart = -1L
+    fun pulse() { pulseStart = android.os.SystemClock.uptimeMillis(); invalidate() }
+    internal fun drawPlate(canvas: Canvas) {
+        val r = dialRadius()
+        if (r <= 0f) return
+        canvas.save()
+        canvas.translate(width*.5f,height*.5f)
+        canvas.rotate(-rollDeg)
+        clipPath.rewind(); clipPath.addCircle(0f,0f,r,Path.Direction.CW)
+        canvas.clipPath(clipPath)
+        val y = (pitchDeg*r/VISIBLE_PITCH_DEG).coerceIn(-r,r)
+        canvas.drawRect(-r,-r,r,y,skyPaint); canvas.drawRect(-r,y,r,r,groundPaint)
+        canvas.restore()
+    }
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
 
         val cx = width / 2f
         val cy = height / 2f
-        val radius = min(cx, cy) - BEZEL_WIDTH
+        val d = resources.displayMetrics.density
+        val radius = dialRadius()
+        if (radius < d) return
+        val p = Palette.p
+        // 玻璃仪表外圈和内缘阴影保持固定，天地与俯仰梯按实际姿态转动。
+        rim.style = Paint.Style.FILL
+        rim.color = p.card
+        rim.setShadowLayer(5*d,0f,2*d,alpha(0x0b2143,.20f+p.darkness*.25f))
+        canvas.drawCircle(cx,cy,radius+2.4f*d,rim)
+        rim.clearShadowLayer()
+        bezelPaint.strokeWidth = 2.4f*d
+        val phase = (android.os.SystemClock.uptimeMillis()-pulseStart)/520f
+        bezelPaint.color = if (pulseStart >= 0L && phase < 1f) {
+            postInvalidateOnAnimation()
+            com.airyoke.ui.theme.mix(p.green,p.inset,phase)
+        } else p.card
+        ladderPaint.strokeWidth = d
+        horizonPaint.strokeWidth = d*1.6f
+        markPaint.strokeWidth = 1.4f*d
+        aircraftPaint.strokeWidth = min(4*d,radius*.065f)
+        scrimPaint.color = 0x660e1928
 
         // 圆形裁剪：所有天地/刻度都画在这个圆里
         clipPath.reset()
@@ -141,6 +187,17 @@ class AttitudeIndicatorView @JvmOverloads constructor(
 
         canvas.restore()
 
+        if (sheen == null || previousRadius != radius) {
+            previousRadius = radius
+            sheen = RadialGradient(0f,0f,radius,intArrayOf(0x00ffffff,0x04ffffff,0x17052342,0x54021c36),
+                floatArrayOf(0f,.72f,.94f,1f),Shader.TileMode.CLAMP)
+        }
+        canvas.save()
+        canvas.translate(cx,cy)
+        rim.shader = sheen
+        canvas.drawCircle(0f,0f,radius,rim)
+        rim.shader = null
+        canvas.restore()
         drawBezel(canvas, cx, cy, radius)
         drawAircraftSymbol(canvas, cx, cy, radius)
 
@@ -258,11 +315,10 @@ class AttitudeIndicatorView @JvmOverloads constructor(
     }
 
     private companion object {
-        const val SKY = 0xFF1F6FA8.toInt()
-        const val GROUND = 0xFF7A5326.toInt()
+        const val SKY = 0xFF217BC0.toInt()
+        const val GROUND = 0xFF925B26.toInt()
         const val BEZEL = 0xFF37474F.toInt()
         const val AIRCRAFT = 0xFFFFB74D.toInt()
-        const val BEZEL_WIDTH = 8f
         /** 圆内可见的俯仰范围（±这个度数）。 */
         const val VISIBLE_PITCH_DEG = 45f
     }

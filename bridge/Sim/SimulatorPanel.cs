@@ -118,7 +118,8 @@ public sealed partial class SimConnectOutput
     private void ApplySteering(in Protocol.State s, float value, long now)
     {
         float limit = PanelValue(15), actual = PanelValue(16);
-        if (!s.Calibrated || value == 0 || PanelValue(25) != 1 || !(limit > .1f) || s.SteeringMode == 3)
+        _genericWheel.Reset();
+        if (!s.ManualAxesReady || value == 0 || PanelValue(25) != 1 || !(limit > .1f) || s.SteeringMode >= 3)
         {
             WriteSteering(0, _steerEvent);
             return;
@@ -137,7 +138,7 @@ public sealed partial class SimConnectOutput
             _fallback = true;
             _log($"前轮未响应，改用独立轴。目标 {value:F2}，输入 {PanelValue(17):F2}，转角 {actual:F1}°");
         }
-        bool axis = s.SteeringMode == 2 || _fallback;
+        bool axis = s.SteeringMode == 2 || (s.SteeringMode == 0 && _fallback);
         _steerStatus = (byte)(axis ? 2 : 1);
         // 仅此模拟器机模：对照试验中两种转向事件的游戏输入回读都与事件参数反号。
         // 与脚蹬回读对齐，其它通用机型仍采用原来的独立轴符号。

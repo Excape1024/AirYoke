@@ -2,36 +2,45 @@
 
 **横握手机，左右倾斜控制横滚，前后倾斜控制俯仰。** 用拇指调整油门、方向舵、襟翼和刹车。AirYoke 通过蓝牙或 USB 连接 Windows 电脑，由 SimConnect 把操纵输入传给《微软模拟飞行 2020》。
 
-## 下载 AirYoke
+## AirYoke 3.0 · 液态玻璃座舱
 
-需要 **Android 13 或更高版本**、**Windows 10/11 x64** 和 **MSFS 2020**。请下载同一行的两个文件。
+**[安卓 3.0 APK](https://github.com/Excape1024/AirYoke/releases/download/v3.0/AirYoke-v3.0.apk)　·　[Windows 2.3.5 便携桥接](https://github.com/Excape1024/AirYoke/releases/download/v3.0/AirYoke-v2.3.5-preview-Windows-x64.zip)　·　[校验清单](https://github.com/Excape1024/AirYoke/releases/download/v3.0/SHA256SUMS.txt)　·　[发布页与六张截图](https://github.com/Excape1024/AirYoke/releases/tag/v3.0)**
+
+需要 **Android 13 或更高版本、Windows 10/11 x64 和 MSFS 2020**。3.0 手机端搭配 2.3.5 桥接，电脑包保留原文件名中的 `preview`。已安装该版桥接的用户只需更新手机。3.0 可覆盖升级液态玻璃 R5 系列，与 2.3 系列分开安装。
+
+![AirYoke 3.0 翡翠绿深色座舱，FlyByWire A32NX](docs/images/v3.0/01-a32nx.png)
+
+打开 **设置 → 外观主题**，可在浅色、深色、纯黑间切换，选择六款主题色，拖动滑杆预览玻璃透明度。按钮和滑块会随按压、拖动与松手改变形状。横屏布局会根据屏幕比例调整姿态球和控件大小，并避开挖孔与系统导航键。
+
+| 玫瑰红 · 外观主题 | 经典蓝 · 操纵设置 |
+| --- | --- |
+| ![外观主题页，展示六种配色和透明度预览](docs/images/v3.0/02-theme.png) | ![操纵设置页，展示副翼曲线和灵敏度滑杆](docs/images/v3.0/03-controls.png) |
+
+*截图由 3.0 座舱界面离线渲染，仪表读数使用演示数据。* [查看更多机型截图、安装与回退方法](更新说明-3.0.md)
+
+**验证范围**　安卓调试版和发布版各通过 199 项单元测试，Windows 桥接通过内存自检。3.0 的真机触控、蓝牙和模拟器联调仍待验证。APK 使用调试签名，Windows 程序未做代码签名。
+
+<details>
+<summary><strong>旧版下载与回退</strong></summary>
+
+退出当前手机应用和桥接后，选择同一行的两个文件。2.3 发布时沿用了实测安装包，手机上显示「AirYoke 2.3 测试版」。
 
 | 版本 | 安卓手机 | Windows 电脑 |
 | :--- | :--- | :--- |
-| [**2.3 推荐版**](https://github.com/Excape1024/AirYoke/releases/tag/v2.3) | [下载 APK](https://github.com/Excape1024/AirYoke/releases/download/v2.3/AirYoke-v2.3-preview.apk) | [便携 ZIP](https://github.com/Excape1024/AirYoke/releases/download/v2.3/AirYoke-v2.3-preview-Windows-x64.zip) |
+| [**2.3 历史正式版**](https://github.com/Excape1024/AirYoke/releases/tag/v2.3) | [下载 APK](https://github.com/Excape1024/AirYoke/releases/download/v2.3/AirYoke-v2.3-preview.apk) | [便携 ZIP](https://github.com/Excape1024/AirYoke/releases/download/v2.3/AirYoke-v2.3-preview-Windows-x64.zip) |
 | [**2.3.5 测试版 · A32NX**](https://github.com/Excape1024/AirYoke/releases/tag/v2.3.5-preview) | [下载 APK](https://github.com/Excape1024/AirYoke/releases/download/v2.3.5-preview/AirYoke-v2.3.5-preview.apk) | [便携 ZIP](https://github.com/Excape1024/AirYoke/releases/download/v2.3.5-preview/AirYoke-v2.3.5-preview-Windows-x64.zip) |
 | [**2.2 预览版**](https://github.com/Excape1024/AirYoke/releases/tag/v2.2-preview) | [下载 APK](https://github.com/Excape1024/AirYoke/releases/download/v2.2-preview/AirYoke-v2.2-preview.apk) | [便携 ZIP](https://github.com/Excape1024/AirYoke/releases/download/v2.2-preview/AirYoke-v2.2-preview-Windows-x64.zip) |
 | [**2.1 正式版**](https://github.com/Excape1024/AirYoke/releases/tag/v2.1) | [下载 APK](https://github.com/Excape1024/AirYoke/releases/download/v2.1/AirYoke-v2.1.apk) | [便携 ZIP](https://github.com/Excape1024/AirYoke/releases/download/v2.1/AirYoke-v2.0.1-portable-Windows-x64.zip) |
-
-**一般使用推荐 2.3。** 为保留实测通过的原始文件，2.3 安装包名称仍含 `preview`，手机上显示「AirYoke 2.3 测试版」。请配套使用同一版本的手机和电脑程序。
-
-**使用 FlyByWire A32NX 时遇到襟翼跳档、收不回或驻车不同步？** 可试用 2.3.5。新版按座舱手柄位置显示，单独标出待确认的操作。请从系统托盘退出旧桥接，**手机和电脑同时换成 2.3.5**，再选择「FlyByWire · A32NX 稳定版」。真机蓝牙与游戏联调尚待验证。
 
 [2.3.5 安装与测试步骤](更新说明-2.3.5.md) · [2.3.5 文件校验](https://github.com/Excape1024/AirYoke/releases/download/v2.3.5-preview/SHA256SUMS.txt) · [2.3.5 源码](https://github.com/Excape1024/AirYoke/tree/v2.3.5-preview)
 
 [2.3 安装与回退](更新说明-2.3.md) · [2.3 文件校验](https://github.com/Excape1024/AirYoke/releases/download/v2.3/SHA256SUMS.txt) · [版本规划](docs/版本规划.md) · [全部版本](https://github.com/Excape1024/AirYoke/releases)
 
-## 2.3 新增 F/A-18E 专用模式
+</details>
 
-在机型列表选择「MSFS · F/A-18E」，即可使用 MSFS 2020 自带 Asobo 机模的专用面板。手机显示前、左、右起落架状态、双发 N1、马赫数、迎角和过载。长按「设置」可分别调整方向舵与前轮的灵敏度。
+## 机型与操纵
 
-2.3 已完成实测，确认轮子转向正常。各项测试的范围和限制见[验证记录](更新说明-2.3.md#验证记录)。
-
-## 手机上的驾驶舱
-
-![S25 Ultra 上的 AirYoke 2.1 通用模式，未连接模拟器](docs/images/airyoke-phone-2.1.png)
-
-*实机截图 · Galaxy S25 Ultra · 2.1 通用模式，尚未连接模拟器*
+在机型列表选择「MSFS · F/A-18E」，即可使用 MSFS 2020 自带 Asobo 机模的专用面板。姿态球上方显示马赫数、迎角和过载，下方提供前轮转向和起落架控制。长按「设置」可分别调整方向舵与前轮的灵敏度。
 
 - **自定义手感**　分别调整副翼和升降舵的灵敏度、死区与响应曲线，按机型和握姿保存。
 - **通用固定翼**　用滑杆控制油门，拖动方向舵横杆控制地面转向。手机显示油门目标，实际杆位以座舱为准。第三方机型对标准指令的支持可能不同。
@@ -40,7 +49,7 @@
 ## 第一次连接
 
 1. **启动电脑桥接。** 如果正在用旧版，先从系统托盘退出。将 ZIP 完整解压到独立文件夹，运行对应版本目录中的 `AirYoke.Bridge.exe`，核对窗口左下角的版本号。
-2. **安装手机 APK。** 在系统设置中配对手机和电脑，再打开 AirYoke，点击「连接」选择蓝牙电脑。也可以接上数据线，开启 USB 网络共享。
+2. **安装手机 APK。** 在系统设置中配对手机和电脑，再打开 AirYoke，在「设置」中点击「连接」选择蓝牙电脑。也可以接上数据线，开启 USB 网络共享。
 3. **检查连接。** 在电脑「诊断与记录」中开启空转诊断，确认能收到手机输入。空转模式不会操纵模拟器，检查完请切回正式模式。
 4. **校准后再起飞。** 进入 MSFS 2020 的地面场景，在手机上选择对应机型，自然横握并点击「校准」。小幅倾斜手机，核对舵面方向，再检查刹车与油门。
 
@@ -59,7 +68,7 @@
 
 ## 油门接管与断流保护
 
-| 使用场景 | 2.3 延续的保护机制 |
+| 使用场景 | 保护机制 |
 | :--- | :--- |
 | 轻触通用模式油门 | 接管后先显示「待拖动」，上下拖动超过触摸阈值才输出 |
 | 手机画面卡住或连接中断 | 体感数据超过 100 毫秒未更新时回中。触控数据超过 200 毫秒未更新时释放瞬时输入，停止持续写入正推 |
@@ -68,7 +77,7 @@
 
 「已写入」表示电脑已向 SimConnect 提交油门指令。请查看座舱确认飞机的实际响应。上表中的时间为保护阈值，不能用来推断操纵延迟。
 
-[2.3 源码](https://github.com/Excape1024/AirYoke/tree/v2.3) · [2.4 至 3.0 版本规划](docs/版本规划.md) · [反馈问题](https://github.com/Excape1024/AirYoke/issues)
+[3.0 源码](https://github.com/Excape1024/AirYoke/tree/v3.0) · [早期版本规划](docs/版本规划.md) · [反馈问题](https://github.com/Excape1024/AirYoke/issues)
 
 <details>
 <summary><strong>版本历史、文件校验与开发文档</strong></summary>

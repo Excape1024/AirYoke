@@ -2,7 +2,7 @@ package com.airyoke.ui
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
+import com.airyoke.ui.theme.alpha
 import android.graphics.Paint
 import android.graphics.Path
 import android.view.View
@@ -19,21 +19,21 @@ class AxisCurveView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val inset = 16f * density
+        val inset = 19f * density
         val left = inset
         val right = width - inset
-        val top = inset
-        val bottom = height - inset
+        val top = 43f*density
+        val bottom = height - 46f*density
         val centerX = (left + right) / 2f
         val centerY = (top + bottom) / 2f
         fun x(degrees: Float) = centerX + degrees / 45f * (right - left) / 2f
         fun y(output: Float) = centerY - output * (bottom - top) / 2f
         paint.style = Paint.Style.FILL
-        paint.color = Color.rgb(27, 43, 54)
-        canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), 10f * density, 10f * density, paint)
-        paint.color = Color.rgb(44, 65, 71)
+        paint.color = Palette.p.block
+        canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), 20f * density, 20f * density, paint)
+        paint.color = alpha(Palette.p.primary,.08f)
         canvas.drawRect(x(-mapping.deadzoneDeg), top, x(mapping.deadzoneDeg), bottom, paint)
-        paint.color = Color.rgb(101, 122, 137)
+        paint.color = alpha(Palette.p.ink,.14f)
         paint.strokeWidth = density
         canvas.drawLine(left, centerY, right, centerY, paint)
         canvas.drawLine(centerX, top, centerX, bottom, paint)
@@ -44,19 +44,16 @@ class AxisCurveView(context: Context) : View(context) {
             else path.lineTo(x(degrees), y(mapping.apply(degrees)))
         }
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 2f * density
-        paint.color = Color.rgb(136, 221, 197)
+        paint.strokeWidth = 2.4f * density
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.color = Palette.p.primary
         canvas.drawPath(path, paint)
         paint.style = Paint.Style.FILL
         angle?.let {
-            paint.color = Color.rgb(255, 190, 108)
+            paint.color = Palette.p.card
+            canvas.drawCircle(x(it.coerceIn(-45f,45f)),y(mapping.apply(it)),7f*density,paint)
+            paint.color = Palette.p.amber
             canvas.drawCircle(x(it.coerceIn(-45f, 45f)), y(mapping.apply(it)), 5f * density, paint)
         }
-        paint.textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 10f, resources.displayMetrics)
-        paint.color = Color.LTGRAY
-        canvas.drawText("−45°", left, height - 2f * density, paint)
-        paint.textAlign = Paint.Align.RIGHT
-        canvas.drawText("45°", right, height - 2f * density, paint)
-        paint.textAlign = Paint.Align.LEFT
     }
 }

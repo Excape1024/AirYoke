@@ -36,24 +36,22 @@ class UdpLink(
     private val onTelemetry: (Protocol.Telemetry) -> Unit,
 ) {
 
-    private var socket: DatagramSocket? = null
+    @Volatile private var socket: DatagramSocket? = null
 
     @Volatile
     private var bridgeAddress: InetAddress? = null
 
-    /** 最近一次收到桥接程序任何包的时刻，用于判定链路是否还活着。 */
-    @Volatile
-    var lastReceiveMs: Long = 0L
-        private set
-
     /** 已经找到桥接程序，可以发数据了。 */
     val isReady: Boolean get() = bridgeAddress != null && socket != null
 
-    fun start() {
+    @Synchronized fun start() {
         if (socket != null) return
+        var candidate: DatagramSocket? = null
         try {
             // 绑到通配地址才能收到发往本机任一网卡的广播/单播
-            val s = DatagramSocket(null).apply {
+            val s = DatagramSocket(null)
+            candidate = s
+            s.apply {
                 reuseAddress = true
                 broadcast = true
                 bind(InetSocketAddress(Protocol.PORT))
@@ -63,18 +61,17 @@ class UdpLink(
             thread(name = "udp-discover") { discoverLoop(s) }
             Log.i(TAG, "UDP 通道已监听 :${Protocol.PORT}")
         } catch (e: Exception) {
+            candidate?.close()
+            socket = null
             Log.w(TAG, "UDP 通道启动失败（USB 网络共享可能没开）", e)
         }
     }
 
-    fun stop() {
-        val s = socket
+    @Synchronized fun stop() {
+        val own = socket
         socket = null
         bridgeAddress = null
-        try {
-            s?.close()
-        } catch (_: Exception) {
-        }
+        own?.close()
     }
 
     /** 发一个状态包。未找到桥接程序时静默丢弃。 */
@@ -101,29 +98,37 @@ class UdpLink(
                 own.receive(packet)
                 if (!isCurrent(own)) break
 
-                lastReceiveMs = System.currentTimeMillis()
-                handlePacket(packet, buf)
+                handlePacket(own, packet, buf)
             } catch (e: Exception) {
-                if (isCurrent(own)) Log.w(TAG, "UDP 接收异常", e)
+                synchronized(this) {
+                    if (isCurrent(own)) {
+                        Log.w(TAG, "UDP 接收异常", e)
+                        stop()
+                    }
+                }
                 return
             }
         }
     }
 
-    private fun handlePacket(packet: DatagramPacket, buf: ByteArray) {
+    private fun handlePacket(own: DatagramSocket, packet: DatagramPacket, buf: ByteArray) {
+        if (packet.port != Protocol.PORT || !isCurrent(own)) return
         val len = packet.length
 
         when (Protocol.decodeHandshake(buf, len)) {
             Protocol.KIND_BEACON -> {
                 val from = packet.address ?: return
-                if (bridgeAddress != from) {
+                synchronized(this) {
+                    // 工作中的链路不允许其他电脑的广播替换目的地址。
+                    if (len != Protocol.HANDSHAKE_SIZE || !isCurrent(own) || bridgeAddress != null) return
                     bridgeAddress = from
                     Log.i(TAG, "发现桥接程序：$from")
                     onBridgeFound(from.hostAddress ?: "?")
                 }
             }
             Protocol.KIND_DISCOVER -> Unit // 我们只发不收，忽略
-            else -> Protocol.decodeTelemetry(buf, len)?.let(onTelemetry)
+            else -> if (packet.address == bridgeAddress && len == Protocol.TELEMETRY_SIZE)
+                Protocol.decodeTelemetry(buf, len)?.let(onTelemetry)
         }
     }
 
@@ -141,6 +146,7 @@ class UdpLink(
                 }
                 Thread.sleep(if (isReady) DISCOVER_IDLE_MS else DISCOVER_ACTIVE_MS)
             } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
                 return
             } catch (e: Exception) {
                 if (isCurrent(own)) Log.w(TAG, "UDP 发现广播失败", e)
@@ -198,6 +204,7 @@ class UdpLink(
     private fun fallbackTargets(): List<InetAddress> = try {
         listOf(InetAddress.getByName(TETHER_BROADCAST))
     } catch (e: Exception) {
+        Log.w(TAG, "无法解析广播地址", e)
         emptyList()
     }
 

@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">AirYoke</string>
+    <string name="app_name">AirYoke 3.0</string>
     <string name="panel_title">AIRYOKE  /  A320</string>
     <string name="select_aircraft">选择机模</string>
     <string name="yoke_on">操纵 · 开</string>
@@ -12,18 +12,18 @@
     <string name="spoilers_armed">预位 · 开</string>
     <string name="spoilers_disarmed">预位</string>
     <string name="brake">刹车</string>
-    <string name="ap_disconnect">断开\n自动驾驶</string>
+    <string name="ap_disconnect">断开 AP</string>
     <string name="ap_disconnect_waiting">断开请求\n等待确认</string>
-    <string name="ap_disconnect_off">自动驾驶\n已断开</string>
+    <string name="ap_disconnect_off">AP 已断开</string>
     <string name="ap_disconnect_unconfirmed">断开未确认\n点击重试</string>
-    <string name="ap_disconnect_unavailable">断开自动驾驶\n等待连接</string>
-    <string name="ap_disconnect_upgrade">断开自动驾驶\n请更新桥接</string>
+    <string name="ap_disconnect_unavailable">断开 AP</string>
+    <string name="ap_disconnect_upgrade">断开 AP\n请更新桥接</string>
     <string name="parking_on">驻车 · 开</string>
     <string name="parking_off">驻车</string>
     <string name="status_connected">● 已连接</string>
-    <string name="status_calibrate">● 已连接 · 请校准</string>
+    <string name="status_calibrate">请先校准</string>
     <string name="status_wait_simulator">等待模拟器</string>
-    <string name="status_wait_computer">等待电脑连接</string>
+    <string name="status_wait_computer">等待连接</string>
     <string name="status_check_aircraft">请核对机模</string>
     <string name="status_wait_throttle">等待油门反馈</string>
     <string name="status_wait_engine">等待发动机反馈</string>
@@ -35,11 +35,17 @@
     <string name="nws">NWS</string>
     <string name="gear">起落架</string>
     <string name="f18_nws">NWS\n%1$s</string>
-    <string name="f18_gear">起落架\n%1$s</string>
+    <string name="gear_position_down">起落架杆：放下位</string>
+    <string name="gear_position_up">起落架杆：收起位</string>
+    <string name="gear_position_unknown">暂无有效起落架杆回传</string>
+    <string name="gear_hint">%1$s · 长按起落架确认收放</string>
     <string name="f18_flight">%1$s kt  %2$s ft  %3$s ft/min\nM %4$s  迎角 %5$s°  %6$s G</string>
     <string name="f18_feedback">前轮 %1$s°  ·  配平 %2$s%%  ·  襟翼 %3$d</string>
     <string name="empty_flight">— kt   ·   — ft</string>
     <string name="empty_engine">N1① —   N1② —</string>
     <string name="axis_percent">%1$s  %2$d%%</string>
     <string name="f18_stopped">静止 · 输入 %1$s%% · 前轮 %2$s°</string>
+    <string name="show_manual_pitch_trim">显示手动配平</string>
+    <string name="f18_feedback_compact">前轮 %1$s°  ·  襟翼 %2$d</string>
+    <string name="action_title">飞行操作</string>
 </resources>

@@ -1,236 +1,254 @@
 package com.airyoke.ui
 
-import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.text.InputFilter
+import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
-import android.widget.*
-import androidx.appcompat.app.AlertDialog
+import android.widget.EditText
 import com.airyoke.core.*
+import com.airyoke.R
+import com.airyoke.ui.glass.*
 import java.util.Locale
 import kotlin.math.roundToInt
 
-/** 可滚动的横屏设置面板，全部修改暂存，保存时一次提交。 */
+/** 操纵与地面配置必须显式保存。外观即时预览与持久化，切页时不重建草稿。 */
 class ControlSettingsDialog(
-    private val context: Context,
+    private val anchor: View,
     repository: ControlProfiles,
     aircraft: Int,
     snapStrength: Int,
+    showTrim: Boolean,
+    private val ground: GroundSettings,
     private val preview: () -> ControlAxes?,
-    private val onSave: (ProfileKey, Int) -> Unit,
+    private val onSave: (ProfileKey, Int, Boolean?) -> Unit,
     private val onClose: () -> Unit,
+    origin: android.graphics.RectF? = null,
+    initial: ControlProfile? = null,
+    private val advancedOnly: Boolean = false,
 ) {
-    private val draft = ProfileDraft(repository, aircraft)
+    private val c = anchor.context
+    private val draft = ProfileDraft(repository,aircraft)
+    private val initialKey = draft.key
+    private val groundDrafts = mutableMapOf<String,GroundProfile>()
     private val handler = Handler(Looper.getMainLooper())
-    private var binding = false
-    private var addDialog: AlertDialog? = null
-    private val aircraftPicker = Spinner(context)
-    private val gripPicker = Spinner(context)
-    private val strengthPicker = Spinner(context)
-    private val aileron = AxisEditor("副翼") { draft.profile = draft.profile.copy(aileron = it) }
-    private val elevator = AxisEditor("升降舵") { draft.profile = draft.profile.copy(elevator = it) }
-    private val dialog: AlertDialog
+    private val sheet = GlassSheet(anchor,700,356,origin = origin)
+    private val root = sheet.panel
+    private val controls = root.add(Panel(c),0,0,700,356)
+    // 高级入口从一级设置弹窗打开时不再重复挂载「外观主题」页，仅在原生一级兜底入口保留。
+    private val theme = if (advancedOnly) null else root.add(themePage(c),0,0,700,356)
+    private val heading = root.label("",26,17,260,42,18.5f)
+    private var themeOpen = !advancedOnly
+    private var editing = false
+    private var dirty = false
+    private var elevator = false
+    private var snap = snapStrength.coerceIn(0,2)
+    private val snapText get() = listOf("吸附 · 轻","吸附 · 中","吸附 · 强")[snap]
+    private val axisName get() = if (elevator) "升降舵" else "副翼"
+    private val mapping get() = if (elevator) draft.profile.elevator else draft.profile.aileron
+    private val curve = controls.add(AxisCurveView(c),26,124,252,196)
+    private val graphTitle = controls.label("",42,134,215,22,12.5f,true)
+    private val readout = controls.label("",42,285,224,25,13f)
+    private val info = controls.label("",26,322,252,24,11.5f,true,true)
+    private val aircraftButton = controls.pill("",24,72,146,42) {
+        aircraftChoices(it,AircraftType.fromId(draft.key.aircraft)) { aircraft ->
+            draft.selectAircraft(aircraft.wireId)
+            dirty = true; bind()
+        }
+    }
+    private val gripButton = controls.pill("",172,72,108,42) { grips(it) }
+    private val axis = controls.add(Segments(c,listOf("副翼","升降舵"),0) {
+        elevator = it==1; bind()
+    },300,67,188,52)
+    private val preset = controls.pill("",495,72,106,42) {
+        choices(it,"手感预设",AxisPreset.entries.map { it.title },AxisPreset.matching(mapping)?.ordinal ?: -1,dropdown=true) {
+            change(AxisPreset.entries[it].mapping(mapping.inverted))
+        }
+    }
+    private val snapButton = controls.pill(snapText,605,72,77,42) { nextSnap() }
+    private val maximum = controls.label("",541,121,119,21)
+    private val dead = controls.label("",541,175,119,21)
+    private val expo = controls.label("",541,229,119,21)
+    private val sensitivity = controls.add(GlassRange(c,35,0,{ change(mapping.copy(maxAngleDeg=45f-it)) }),291,132,388,40)
+    private val deadzone = controls.add(GlassRange(c,50,0,{ change(mapping.copy(deadzoneDeg=it/10f)) }),291,186,388,40)
+    private val response = controls.add(GlassRange(c,100,0,{ change(mapping.copy(expo=it/100f)) }),291,240,388,40)
+    private val inverted = controls.add(Droplet(c,"方向反转",false) {
+        if (!editing) change(mapping.copy(inverted=it))
+    },350,284,64,44)
+    private val trimLabel = controls.label("手动配平",420,284,66,44)
+    private val trim = controls.add(Droplet(c,c.getString(R.string.show_manual_pitch_trim),showTrim) { dirty = true },485,284,64,44)
+    private val groundButton = controls.pill("地面操纵",555,285,118,42) {
+        val grip = draft.key.grip
+        ground.edit(it,groundDrafts[grip] ?: ground.load(grip),"暂存") {
+            groundDrafts[grip] = it
+            dirty = true
+            info.text = "地面操纵已暂存"
+        }
+    }
+    private val cancel = root.pill("取消",536,17,67,42) { sheet.close() }
+    private val confirm = root.pill("完成",606,17,76,42,true) {
+        when {
+            !themeOpen -> save()
+            dirty -> choices(it,"操纵参数尚未保存",listOf("保存操纵设置并关闭","放弃操纵修改并关闭","继续编辑")) {
+                when (it) {
+                    0 -> save()
+                    1 -> sheet.close()
+                    else -> { tabs?.select(0); page(false) }
+                }
+            }
+            else -> sheet.close()
+        }
+    }
+    private val tabs = if (advancedOnly) null else root.add(Segments(c,listOf("操纵设置","外观主题"),1) { page(it==1) },292,12,236,52)
     private val refresh = object : Runnable {
         override fun run() {
-            val axes = preview()
-            aileron.preview(axes?.aileronDeg)
-            elevator.preview(axes?.elevatorDeg)
-            handler.postDelayed(this, 50)
+            if (!sheet.showing) return
+            if (!themeOpen) updatePreview()
+            handler.postDelayed(this,if (themeOpen) 250 else 50)
         }
     }
-
     init {
-        val body = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(4), dp(16), dp(8))
+        controls.label("灵敏度",310,121,211,21,13f,true)
+        controls.label("中心死区",310,175,211,21,13f,true)
+        controls.label("响应曲线",310,229,211,21,13f,true)
+        controls.label("反转",310,284,39,44)
+        listOf(maximum,dead,expo).forEach {
+            it.gravity = Gravity.END or Gravity.CENTER_VERTICAL
         }
-        val top = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        fun section(title: String, picker: Spinner): LinearLayout = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(text(title)); addView(picker, LinearLayout.LayoutParams(-1, dp(48)))
+        sheet.dismissed = { Palette.save(); handler.removeCallbacks(refresh); onClose() }
+        if (initial != null) {
+            draft.profile = initial
+            dirty = true
         }
-        aircraftPicker.adapter = adapter(AircraftType.entries.map { it.title })
-        aircraftPicker.setSelection(AircraftType.fromId(aircraft).ordinal)
-        gripPicker.adapter = adapter(draft.grips.map { it.name })
-        gripPicker.setSelection(draft.grips.indexOfFirst { it.id == draft.key.grip })
-        top.addView(section("机模", aircraftPicker), LinearLayout.LayoutParams(0, -2, 1f))
-        top.addView(section("握持配置", gripPicker), LinearLayout.LayoutParams(0, -2, 1f))
-        top.addView(Button(context).apply {
-            text = "新增"
-            setOnClickListener { addGrip() }
-        }, LinearLayout.LayoutParams(dp(80), dp(56)))
-        body.addView(top)
-        body.addView(text("倾斜预览 · 保存后生效 · 更换握持后重新校准"))
-        val tabs = RadioGroup(context).apply { orientation = RadioGroup.HORIZONTAL }
-        val aileronTab = RadioButton(context).apply { id = View.generateViewId(); text = "副翼" }
-        val elevatorTab = RadioButton(context).apply { id = View.generateViewId(); text = "升降舵" }
-        tabs.addView(aileronTab); tabs.addView(elevatorTab)
-        tabs.check(aileronTab.id)
-        val tabRow = LinearLayout(context).apply {
-            addView(text("控制设置 · 2.3"), LinearLayout.LayoutParams(0, -2, 1f))
-            addView(tabs)
-        }
-        body.addView(tabRow)
-        val cards = FrameLayout(context)
-        cards.addView(aileron.view, FrameLayout.LayoutParams(-1, -1))
-        cards.addView(elevator.view, FrameLayout.LayoutParams(-1, -1))
-        elevator.view.visibility = View.GONE
-        tabs.setOnCheckedChangeListener { _, id ->
-            aileron.view.visibility = if (id == aileronTab.id) View.VISIBLE else View.GONE
-            elevator.view.visibility = if (id == elevatorTab.id) View.VISIBLE else View.GONE
-        }
-        body.addView(cards, LinearLayout.LayoutParams(-1, 0, 1f))
-        strengthPicker.adapter = adapter(listOf("油门吸附：轻柔", "油门吸附：标准", "油门吸附：较强"))
-        strengthPicker.setSelection(snapStrength.coerceIn(0, 2))
-        body.addView(strengthPicker, LinearLayout.LayoutParams(-1, dp(48)))
-
-        dialog = AlertDialog.Builder(context)
-            .setView(body)
-            .setNegativeButton("取消", null)
-            .setPositiveButton("保存") { _, _ ->
-                draft.save()
-                onSave(draft.key, strengthPicker.selectedItemPosition)
-            }.create()
-        aircraftPicker.onItemSelectedListener = selected { index ->
-            val id = AircraftType.entries[index].wireId
-            if (!binding && id != draft.key.aircraft) {
-                draft.selectAircraft(id)
-                binding = true
-                gripPicker.setSelection(draft.grips.indexOfFirst { it.id == draft.key.grip })
-                binding = false
-                bindEditors()
-            }
-        }
-        gripPicker.onItemSelectedListener = selected { index ->
-            if (!binding && index in draft.grips.indices && draft.grips[index].id != draft.key.grip) {
-                draft.selectGrip(draft.grips[index].id)
-                bindEditors()
-            }
-        }
-        dialog.setOnDismissListener { handler.removeCallbacks(refresh); addDialog?.dismiss(); onClose() }
-        bindEditors()
+        bind(); page(!advancedOnly,false)
     }
-    fun show() {
-        dialog.show()
-        dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+    fun show(advanced: Boolean = false) {
+        if (advanced || advancedOnly) {
+            tabs?.let {
+                it.select(0)
+                it.visibility = View.GONE
+                it.isEnabled = false
+            }
+            theme?.visibility = View.GONE
+            page(false,false)
+        }
+        sheet.show()
         handler.post(refresh)
     }
-    fun dismiss() = dialog.dismiss()
-    private fun bindEditors() {
-        aileron.bind(draft.profile.aileron)
-        elevator.bind(draft.profile.elevator)
+    fun dismiss() { sheet.dismiss() }
+
+    private fun nextSnap() {
+        snap = (snap+1)%3
+        snapButton.title = snapText
+        snapButton.contentDescription = "油门$snapText"
+        dirty = true
     }
-    private fun addGrip() {
-        val input = EditText(context).apply {
+    private fun grips(button: View) {
+        choices(button,"握持配置",draft.grips.map { it.name } + "＋  新增握持",
+            draft.grips.indexOfFirst { it.id==draft.key.grip },dropdown=true) { index ->
+            if (index == draft.grips.size) addGrip(button)
+            else { draft.selectGrip(draft.grips[index].id); dirty = true; bind() }
+        }
+    }
+    private fun addGrip(button: View) {
+        val add = GlassSheet(button,396,176)
+        val box = add.panel
+        box.label("新增握持配置",22,12,320,36,17f)
+        val input = EditText(c).apply {
             hint = "例如：沙发握持"; isSingleLine = true
             filters = arrayOf(InputFilter.LengthFilter(24))
+            setPadding(c.px(15),0,c.px(15),0)
+            setTextColor(Palette.p.ink); setHintTextColor(Palette.p.muted)
+            roundFill(Palette.p.block,16)
         }
-        val add = AlertDialog.Builder(context).setTitle("新增握持配置").setView(input)
-            .setNegativeButton("取消", null).setPositiveButton("添加", null).create()
-        add.setOnShowListener {
-            add.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                if (!draft.addGrip(input.text.toString())) {
-                    input.error = "请输入不重复的名称"; return@setOnClickListener
-                }
-                binding = true
-                gripPicker.adapter = adapter(draft.grips.map { it.name })
-                gripPicker.setSelection(draft.grips.lastIndex)
-                binding = false
-                bindEditors(); add.dismiss()
-            }
+        box.add(input,20,52,356,46)
+        box.pill("取消",208,114,80,42) { add.close() }
+        box.pill("添加",292,114,84,42,true) {
+            if (!draft.addGrip(input.text.toString())) input.error = "请输入不重复的名称"
+            else { dirty=true; bind(); add.close() }
         }
-        addDialog = add
-        add.setOnDismissListener { addDialog = null }
         add.show()
     }
-    private fun dp(value: Int) = (value * context.resources.displayMetrics.density).roundToInt()
-    private fun text(value: String) = TextView(context).apply { text = value; textSize = 13f; setPadding(dp(4), dp(4), dp(4), dp(4)) }
-    private fun adapter(values: List<String>) = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, values)
-    private fun selected(action: (Int) -> Unit) = object : AdapterView.OnItemSelectedListener {
-        override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = action(position)
-        override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+    private fun page(appearance: Boolean, animate: Boolean = true) {
+        val showTheme = appearance && !advancedOnly && theme != null
+        themeOpen = showTheme
+        val enter: View = if (showTheme) theme!! else controls
+        val leave: View? = if (showTheme) controls else theme
+        leave?.animate()?.cancel(); leave?.visibility = View.GONE
+        enter.visibility = View.VISIBLE
+        if (animate) {
+            enter.alpha = 0f; enter.translationX = c.px(if (showTheme) 14 else -14).toFloat()
+            enter.animate().translationX(0f).alpha(1f).setDuration(178).start()
+        }
+        (cancel.parent as View).visibility = if (showTheme) View.GONE else View.VISIBLE
+        heading.text = when {
+            showTheme -> "外观与主题"
+            advancedOnly -> "高级操纵设置"
+            else -> "操纵设置"
+        }
+        confirm.strongInk = !showTheme
+        confirm.title = if (showTheme) "完成" else "保存"
+        if (!showTheme) updatePreview()
     }
-
-    private inner class AxisEditor(title: String, private val changed: (AxisMapping) -> Unit) {
-        val view = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL; setPadding(dp(4), dp(4), dp(4), dp(4))
+    companion object {
+        internal fun showsThemeTab(advancedOnly: Boolean): Boolean = !advancedOnly
+    }
+    private fun shortName() = when (AircraftType.fromId(draft.key.aircraft)) {
+        AircraftType.INIBUILDS -> "A320neo V2"
+        AircraftType.FLYBYWIRE -> "A32NX"
+        AircraftType.GENERIC -> "通用机型"
+        AircraftType.F18 -> "F/A-18E"
+    }
+    private fun change(m: AxisMapping) {
+        if (editing) return
+        dirty = true
+        draft.profile = if (elevator) draft.profile.copy(elevator=m.validated())
+            else draft.profile.copy(aileron=m.validated())
+        bind()
+    }
+    private fun bind() {
+        editing = true
+        val a = mapping
+        val f18 = TrimDisplay.available(draft.key.aircraft)
+        val visibility = if (f18) View.VISIBLE else View.GONE
+        trim.visibility = visibility; trimLabel.visibility = visibility
+        (groundButton.parent as View).visibility = visibility
+        info.text = when {
+            draft.key!=initialKey -> "切换配置后请重新校准"
+            draft.key.grip in groundDrafts -> "地面操纵已暂存"
+            else -> ""
         }
-        private var mapping = AxisMapping()
-        private var syncing = false
-        private var lastAngle: Float? = null
-        private val presets = Spinner(context)
-        private val sensitivity = SeekBar(context).apply { max = 35 }
-        private val deadzone = SeekBar(context).apply { max = 50 }
-        private val curve = SeekBar(context).apply { max = 100 }
-        private val sensitivityLabel = text("")
-        private val deadzoneLabel = text("")
-        private val curveLabel = text("")
-        private val reverse = CheckBox(context).apply { text = "方向反转" }
-        private val graph = AxisCurveView(context)
-        private val readout = text("")
-        init {
-            val visual = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(4), 0, dp(12), 0)
-                addView(text("$title · 计算舵量"))
-                addView(graph, LinearLayout.LayoutParams(-1, 0, 1f))
-                addView(readout)
-            }
-            view.addView(visual, LinearLayout.LayoutParams(0, -1, .9f))
-            val controls = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-            presets.adapter = adapter(AxisPreset.entries.map { it.title } + "自定义")
-            controls.addView(presets, LinearLayout.LayoutParams(-1, dp(48)))
-            controls.addView(sensitivityLabel); controls.addView(sensitivity, LinearLayout.LayoutParams(-1, dp(48)))
-            controls.addView(deadzoneLabel); controls.addView(deadzone, LinearLayout.LayoutParams(-1, dp(48)))
-            controls.addView(curveLabel); controls.addView(curve, LinearLayout.LayoutParams(-1, dp(48)))
-            controls.addView(reverse, LinearLayout.LayoutParams(-1, dp(48)))
-            view.addView(ScrollView(context).apply { addView(controls) }, LinearLayout.LayoutParams(0, -1, 1.1f))
-            presets.onItemSelectedListener = selected { index ->
-                if (!syncing && index < AxisPreset.entries.size && AxisPreset.matching(mapping)?.ordinal != index) {
-                    change(AxisPreset.entries[index].mapping(mapping.inverted))
-                }
-            }
-            fun listen(bar: SeekBar, action: (Int) -> AxisMapping) {
-                bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                        if (fromUser) change(action(progress))
-                    }
-                    override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-                    override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
-                })
-            }
-            listen(sensitivity) { mapping.copy(maxAngleDeg = 45f - it) }
-            listen(deadzone) { mapping.copy(deadzoneDeg = it / 10f) }
-            listen(curve) { mapping.copy(expo = it / 100f) }
-            reverse.setOnCheckedChangeListener { _, checked -> if (!syncing) change(mapping.copy(inverted = checked)) }
-        }
-        fun bind(value: AxisMapping) {
-            syncing = true
-            mapping = value.validated()
-            presets.setSelection(AxisPreset.matching(mapping)?.ordinal ?: 3)
-            sensitivity.progress = (45f - mapping.maxAngleDeg).roundToInt()
-            deadzone.progress = (mapping.deadzoneDeg * 10).roundToInt()
-            curve.progress = (mapping.expo * 100).roundToInt()
-            reverse.isChecked = mapping.inverted
-            sensitivityLabel.text = context.getString(com.airyoke.R.string.axis_sensitivity, mapping.maxAngleDeg.roundToInt())
-            deadzoneLabel.text = String.format(Locale.ROOT, "死区：%.1f°", mapping.deadzoneDeg)
-            curveLabel.text = context.getString(com.airyoke.R.string.axis_curve, (mapping.expo * 100).roundToInt())
-            sensitivity.contentDescription = sensitivityLabel.text
-            deadzone.contentDescription = deadzoneLabel.text
-            curve.contentDescription = curveLabel.text
-            graph.mapping = mapping
-            syncing = false
-            preview(lastAngle)
-        }
-        private fun change(value: AxisMapping) { bind(value); changed(mapping) }
-        fun preview(angle: Float?) {
-            lastAngle = angle
-            graph.angle = angle
-            val value = if (angle == null) "等待姿态，请先校准"
-            else String.format(Locale.ROOT, "手机倾角 %+.1f° → 输出舵量 %+.0f%%", angle, mapping.apply(angle) * 100)
-            if (readout.text.toString() != value) readout.text = value
-        }
+        aircraftButton.title = shortName()+"  ▾"
+        gripButton.title = draft.grips.first { it.id==draft.key.grip }.name.let { if (it.length>6) it.take(5)+"…" else it }+"  ▾"
+        graphTitle.text = "$axisName · 计算舵量"
+        preset.title = (AxisPreset.matching(a)?.title ?: "自定义")+"  ▾"
+        snapButton.contentDescription = "油门$snapText"
+        sensitivity.progress = (45-a.maxAngleDeg).roundToInt()
+        deadzone.progress = (a.deadzoneDeg*10).roundToInt()
+        response.progress = (a.expo*100).roundToInt()
+        inverted.isChecked = a.inverted
+        maximum.text = "${a.maxAngleDeg.roundToInt()}° 满舵"
+        dead.text = String.format(Locale.ROOT,"%.1f°",a.deadzoneDeg)
+        expo.text = "${response.progress}%"
+        sensitivity.contentDescription = c.getString(R.string.axis_sensitivity,a.maxAngleDeg.roundToInt())
+        deadzone.contentDescription = "中心死区，${dead.text}"
+        response.contentDescription = c.getString(R.string.axis_curve,response.progress)
+        curve.mapping = a
+        editing = false
+        updatePreview()
+    }
+    private fun updatePreview() {
+        val axes = if (initialKey==draft.key) preview() else null
+        val angle = if (elevator) axes?.elevatorDeg else axes?.aileronDeg
+        curve.angle = angle
+        val text = if (angle==null) "等待校准"
+            else String.format(Locale.ROOT,"倾角  %+.1f°    →    %+.0f%%",angle,mapping.apply(angle)*100)
+        if (readout.text.toString()!=text) readout.text = text
+    }
+    private fun save() {
+        draft.save()
+        groundDrafts.forEach { (grip,value) -> ground.save(grip,value) }
+        onSave(draft.key,snap,trim.isChecked.takeIf { TrimDisplay.available(draft.key.aircraft) })
+        sheet.close()
     }
 }

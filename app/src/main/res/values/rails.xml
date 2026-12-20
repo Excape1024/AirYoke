@@ -1,0 +1,8 @@
+<resources>
+    <!-- 五列按比例分配剩余空间，窄屏缩减间距，保留方向舵的有效拖动行程。 -->
+    <dimen name="side_inset">8dp</dimen>
+    <dimen name="column_gap">6dp</dimen>
+    <dimen name="rail_wheel_key">48dp</dimen>
+    <dimen name="action_inset">4dp</dimen>
+    <dimen name="data_size">11sp</dimen>
+</resources>

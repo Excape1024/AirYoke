@@ -1,11 +1,10 @@
 package com.airyoke.ui
 
-import android.content.Context
-import android.content.SharedPreferences
-import android.widget.*
-import androidx.core.content.edit
+import android.view.View
 import com.airyoke.R
-import androidx.appcompat.app.AlertDialog
+import com.airyoke.ui.glass.*
+import android.content.SharedPreferences
+import androidx.core.content.edit
 import com.airyoke.core.GroundProfile
 
 class GroundSettings(private val prefs: SharedPreferences) {
@@ -15,48 +14,42 @@ class GroundSettings(private val prefs: SharedPreferences) {
             prefs.getInt(key+"dead", 2), prefs.getInt(key+"curve", 20), prefs.getInt(key+"route", 0).coerceIn(0, 3))
     }
 
-    fun show(context: Context, grip: String, saved: (GroundProfile) -> Unit) {
-        val profile = load(grip)
-        val stack = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(36, 16, 36, 16)
+    fun save(grip: String, value: GroundProfile) {
+        val key = "f18.$grip."
+        prefs.edit {
+            putInt(key+"rudder",value.rudderGain)
+            putInt(key+"wheel",value.wheelGain)
+            putInt(key+"dead",value.deadZone)
+            putInt(key+"curve",value.curve)
+            putInt(key+"route",value.route)
         }
-        fun slider(name: String, low: Int, high: Int, initial: Int): SeekBar {
-            val label = TextView(context)
-            stack.addView(label)
-            val bar = SeekBar(context).apply { min = low; max = high; progress = initial }
-            fun render(value: Int) { label.text = context.getString(R.string.axis_percent, name, value) }
-            render(initial)
-            bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(v: SeekBar, p: Int, user: Boolean) = render(p)
-                override fun onStartTrackingTouch(v: SeekBar) = Unit
-                override fun onStopTrackingTouch(v: SeekBar) = Unit
+    }
+
+    fun edit(anchor: View, initial: GroundProfile, action: String, saved: (GroundProfile) -> Unit) {
+        val sheet = GlassSheet(anchor,560,304)
+        val panel = sheet.panel
+        var draft = initial
+        panel.label("F/A-18E · 地面操纵",24,18,292,40,18f)
+        panel.pill("取消",374,16,78,42) { sheet.close() }
+        panel.pill(action,457,16,82,42,true) { saved(draft); sheet.close() }
+        fun slider(x: Int, y: Int, title: String, low: Int, high: Int, start: Int, applyValue: (Int) -> Unit) {
+            val label = panel.label(anchor.context.getString(R.string.axis_percent,title,start),x,y,230,25,13f,true)
+            val bar = GlassRange(anchor.context,high-low,start-low,{
+                val value = low+it
+                label.text = anchor.context.getString(R.string.axis_percent,title,value)
+                applyValue(value)
             })
-            stack.addView(bar)
-            return bar
+            bar.contentDescription = title
+            panel.add(bar,x-15,y+18,261,40)
         }
-        val rudder = slider("方向舵灵敏度", 25, 200, profile.rudderGain)
-        val wheel = slider("前轮灵敏度", 25, 200, profile.wheelGain)
-        val dead = slider("横杆死区", 0, 25, profile.deadZone)
-        val curve = slider("横杆曲线", 0, 100, profile.curve)
-        val route = Spinner(context).apply {
-            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item,
-                listOf("自动 · 根据转角回读切换", "前轮位置事件", "独立前轮轴", "仅方向舵"))
-            setSelection(profile.route)
-        }
-        stack.addView(route)
-        AlertDialog.Builder(context).setTitle("F/A-18E · 当前握持配置")
-            .setView(ScrollView(context).apply { addView(stack) })
-            .setNegativeButton("取消", null).setPositiveButton("保存") { _, _ ->
-                val key = "f18.$grip."
-                prefs.edit {
-                    putInt(key+"rudder", rudder.progress)
-                    putInt(key+"wheel", wheel.progress)
-                    putInt(key+"dead", dead.progress)
-                    putInt(key+"curve", curve.progress)
-                    putInt(key+"route", route.selectedItemPosition)
-                }
-                saved(load(grip))
-            }.show()
+        slider(30,75,"方向舵灵敏度",25,200,initial.rudderGain) { draft=draft.copy(rudderGain=it) }
+        slider(298,75,"前轮灵敏度",25,200,initial.wheelGain) { draft=draft.copy(wheelGain=it) }
+        slider(30,145,"横杆死区",0,25,initial.deadZone) { draft=draft.copy(deadZone=it) }
+        slider(298,145,"横杆曲线",0,100,initial.curve) { draft=draft.copy(curve=it) }
+        panel.label("转向方式",30,211,234,24,13f,true)
+        panel.add(Segments(anchor.context,listOf("自动","前轮位置事件","独立前轮轴","仅方向舵"),initial.route) {
+            draft=draft.copy(route=it)
+        },24,231,512,55)
+        sheet.show()
     }
 }
