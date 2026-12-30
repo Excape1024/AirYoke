@@ -1,0 +1,17 @@
+name: 功能建议 · Feature request
+description: 描述实际飞行场景和需要改进的操作。
+body:
+  - type: textarea
+    id: usecase
+    attributes:
+      label: 使用场景 / When do you need this?
+      description: 包括机型、连接方式和当前需要做的操作。请勿公开设备标识和个人信息。
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 希望如何改进 / What would help?
+      placeholder: 希望怎样操作？怎样判断改进有效？
+    validations:
+      required: true

@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 340" width="1080" height="340" role="img" aria-labelledby="name desc">
+  <title id="name">AirYoke 4.0 RC2 双链路交接示意</title>
+  <desc id="desc">ADB 负责操纵，蓝牙检查连接。ADB 断流时，已就绪的蓝牙可在双方确认后接替。动画循环演示一次成功交接，时间不按实际比例。</desc>
+  <defs>
+    <linearGradient id="sky" x2="1" y2="1">
+      <stop stop-color="#0b1626"/><stop offset="1" stop-color="#0d3041"/>
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M0 40V0H40" fill="none" stroke="#8ec5ea" stroke-opacity=".10"/>
+    </pattern>
+    <g id="dot" fill="#58f0cb"><circle r="17" opacity=".14"/><circle r="8"/><circle r="4" fill="#f0ffff"/></g>
+    <style>
+      text{font-family:system-ui,'Microsoft YaHei','Noto Sans CJK SC',sans-serif;fill:#f3f8ff;font-weight:600}
+      .caption{font-size:25px;fill:#b8d4ea}
+      .label{font-size:28px}
+      .green{fill:#59ebcf}
+      .amber{fill:#ffbd73}
+      .ok{animation:ok 10s infinite}
+      .drop,.handover,.radio{opacity:0;animation:drop 10s infinite}
+      .handover{animation-name:handover}
+      .radio{animation-name:radio}
+      .alert{opacity:0;animation:alert 10s infinite}
+      .watch{animation:watch 10s infinite}
+      .flow{animation:flow 1.36s linear infinite}
+      .later{animation-delay:-.68s}
+      .test{animation:test 2s ease-in-out infinite alternate}
+      @keyframes ok{0%,37%{opacity:1}39%,100%{opacity:0}}
+      @keyframes drop{0%,39%{opacity:0}41%,97%{opacity:1}100%{opacity:0}}
+      @keyframes handover{0%,39%{opacity:0}41%,57%{opacity:1}59%,100%{opacity:0}}
+      @keyframes watch{0%,57%{opacity:1}59%,100%{opacity:0}}
+      @keyframes radio{0%,59%{opacity:0}61%,97%{opacity:1}100%{opacity:0}}
+      @keyframes alert{0%,39%{opacity:0}41%,57%{opacity:1}60%,100%{opacity:0}}
+      @keyframes flow{0%{transform:translateX(0);opacity:0}8%,92%{opacity:1}100%{transform:translateX(540px);opacity:0}}
+      @keyframes test{0%{transform:translateX(0)}100%{transform:translateX(540px)}}
+      @media(prefers-reduced-motion:reduce){*{animation:none!important}.flow{transform:translateX(260px)}}
+    </style>
+  </defs>
+  <rect width="1080" height="340" rx="22" fill="url(#sky)"/>
+  <rect width="1080" height="340" rx="22" fill="url(#grid)"/>
+  <text class="caption" x="42" y="54" letter-spacing="3">CONTINUITY</text>
+  <g font-size="30" text-anchor="end">
+    <text class="ok" x="1038" y="55">01　主路操纵，蓝牙待命</text>
+    <text class="handover amber" x="1038" y="55">02　主路断流，等待交接确认</text>
+    <text class="radio green" x="1038" y="55">03　双方确认，蓝牙接替</text>
+  </g>
+  <path d="M42 80H1038" stroke="#91b2ca" opacity=".32"/>
+  <g fill="none" stroke="#d6eaff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="51" y="150" width="132" height="76" rx="14"/>
+    <path d="M64 182v12m20-6h65m-26-11-13 22" stroke="#59ebcf"/>
+    <rect x="895" y="143" width="137" height="79" rx="8"/>
+    <path d="M964 223v17m-31 0h62"/>
+    <path d="m962 156 4 18 30 13v4l-30-6-1 12 8 6v3l-11-2-11 2v-3l8-6-1-12-30 6v-4l30-13z" fill="#59ebcf" stroke="none"/>
+  </g>
+  <g text-anchor="middle">
+    <text class="caption" x="117" y="287">安卓手机</text>
+    <text class="caption" x="964" y="287">电脑桥接</text>
+  </g>
+  <g stroke="#42627e" stroke-width="3" fill="none"><path d="M227 159H853M227 269H853"/><path d="M228 159v110m624-110v110"/></g>
+  <g class="ok">
+    <text class="label green" x="255" y="134">ADB</text>
+    <text class="label" x="821" y="134" text-anchor="end">操纵</text>
+    <path stroke="#59ebcf" stroke-width="4" d="M228 159H852"/>
+    <g transform="translate(270 159)"><g class="flow"><use href="#dot"/></g><g class="flow later"><use href="#dot"/></g></g>
+  </g>
+  <g class="drop">
+    <text class="label amber" x="255" y="134">ADB</text>
+    <text class="label amber" x="821" y="134" text-anchor="end">断流</text>
+    <path stroke="#edab64" stroke-dasharray="6 10" stroke-width="3" d="M228 159H508m64 0H852"/>
+    <path stroke="#ffbd73" stroke-linecap="round" stroke-width="6" d="m528 147 24 24m0-24-24 24"/>
+    <circle class="alert" cx="540" cy="159" r="27" fill="#ffbd73" fill-opacity=".18"/>
+  </g>
+  <g class="watch">
+    <text class="label" x="255" y="244">蓝牙</text>
+    <text class="label ok" x="821" y="244" text-anchor="end">就绪 · 往返探测</text>
+    <text class="label handover amber" x="821" y="244" text-anchor="end">请求交接</text>
+    <path stroke="#a4c7e9" stroke-width="3" stroke-dasharray="10 10" d="M228 269H852"/>
+    <g transform="translate(270 269)"><circle class="test" r="8" fill="#c4e2ff"/></g>
+  </g>
+  <g class="radio">
+    <text class="label green" x="255" y="244">蓝牙</text>
+    <text class="label" x="821" y="244" text-anchor="end">操纵</text>
+    <path stroke="#59ebcf" stroke-width="4" d="M228 269H852"/>
+    <g transform="translate(270 269)"><g class="flow"><use href="#dot"/></g><g class="flow later"><use href="#dot"/></g></g>
+  </g>
+  <g fill="#c8dcee"><circle cx="228" cy="159" r="6"/><circle cx="852" cy="159" r="6"/><circle cx="228" cy="269" r="6"/><circle cx="852" cy="269" r="6"/></g>
+</svg>
