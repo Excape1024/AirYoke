@@ -75,12 +75,14 @@ class LinkHealthTest {
     }
     @Test fun 仅在累计未确认且超时时减少重复发送() {
         start()
-        assertEquals(10, h.interval(12, 72))
-        assertEquals(20, h.interval(9, 90))
-        assertEquals(40, h.interval(15, 140))
-        send(14, 131)
-        assertTrue(h.accept(reply(14, 131), 152))
-        assertEquals(10, h.interval(15, 153))
+        for (i in 1..7) send(i, i*10L)
+        assertEquals(10, h.interval(72))
+        assertEquals(20, h.interval(90))
+        for (i in 8..13) send(i, 90L + (i-8)*10)
+        assertEquals(40, h.interval(140))
+        send(14, 145)
+        assertTrue(h.accept(reply(14, 145), 152))
+        assertEquals(10, h.interval(153))
     }
     @Test fun 重试退避有上限并在稳定后恢复() {
         val retry = RetrySchedule()
@@ -109,5 +111,50 @@ class LinkHealthTest {
         m.confirmed(100); m.confirmed(120)
         assertEquals(1, m.reconnects)
         assertTrue(m.describe(120, h).contains("50 毫秒"))
+    }
+    @Test fun ADB减量不延长断流保护也不能恢复旧确认() {
+        start()
+        for (i in 1..7) send(i, i*10L)
+        assertEquals(20, h.adbInterval(80))
+        for (i in 8..13) send(i, i*10L)
+        assertEquals(40, h.adbInterval(130))
+        assertEquals(LinkHealth.Action.KEEP, h.action(289, true, -1))
+        assertEquals(LinkHealth.Action.RELEASE, h.action(290, true, -1))
+        assertEquals(10, h.adbInterval(291))
+        assertFalse(h.accept(reply(13, 130), 292))
+        send(14, 296, Protocol.FLAG_RELEASE)
+        assertTrue(h.accept(reply(14, 296), 310))
+        assertEquals(10, h.adbInterval(311))
+    }
+
+    @Test fun ADB持续高延迟减量并在快速确认后分级恢复() {
+        start()
+        for (i in 1..13) send(i, i*10L)
+        assertTrue(h.accept(reply(1, 10), 135))
+        assertEquals(10, h.interval(135))
+        assertEquals(40, h.adbInterval(135))
+        for (i in 11..16) {
+            val now = i*10L + 30
+            send(i+3, now)
+            assertTrue(h.accept(reply(i, i*10L), now))
+            val expected = when (i) { in 11..12 -> 40; in 13..15 -> 20; else -> 10 }
+            assertEquals(expected, h.adbInterval(now))
+        }
+    }
+
+    @Test fun 空闲心跳和备用探测不能触发刚开始操纵时的误切换() {
+        start()
+        send(1, 20, idle = true)
+        assertTrue(h.accept(reply(1, 20), 25))
+        // 2 至 14 为备用探测，全局序号跳跃，主通道一直空闲。
+        send(15, 125, Protocol.FLAG_THROTTLE_ENGAGED)
+        assertEquals(1, h.pending())
+        assertEquals(10, h.adbInterval(126))
+        assertFalse(h.stalled(126))
+        assertFalse(h.stalled(204))
+        assertTrue(h.stalled(205))
+        assertTrue(h.accept(reply(15, 125), 206))
+        assertEquals(0, h.pending())
+        assertFalse(h.stalled(310))
     }
 }

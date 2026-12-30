@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">AirYoke 3.0</string>
+    <string name="app_name">AirYoke 4.0 RC2</string>
     <string name="panel_title">AIRYOKE  /  A320</string>
     <string name="select_aircraft">选择机模</string>
     <string name="yoke_on">操纵 · 开</string>

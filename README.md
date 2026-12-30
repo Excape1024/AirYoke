@@ -1,3 +1,11 @@
+# AirYoke 4.0 RC2 · Continuity
+
+**当前分支是公开预览版。** 新增双链路热备、通信故障记录、自动着陆复盘，改进 F/A-18E 无线回读保护与横屏触控。请配套使用 RC2 手机端和桌面桥接，先在模拟器地面验证。真实手机与 MSFS 无线联飞仍待验证。
+
+[下载 4.0 RC2 预览版](https://github.com/Excape1024/AirYoke/releases/tag/v4.0.0-rc.2) · [更新说明与回退](更新说明-4.0-RC2.md) · [双链路设置](docs/Continuity.md) · [座舱适配](docs/座舱全屏与触控.md)
+
+## 3.0 正式版与使用教程
+
 ![AirYoke 3.0 · 把手机变成你的体感驾驶盘。支持 Android 13 及以上、Windows x64 和微软模拟飞行 2020](docs/media/hero.jpg)
 
 **横握安卓手机，左右倾斜控制横滚，前后倾斜控制俯仰。** 用拇指推油门、调襟翼、按刹车。AirYoke 通过蓝牙或 USB 连接电脑，Windows 桥接将操纵指令传给《微软模拟飞行 2020》。

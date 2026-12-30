@@ -14,7 +14,7 @@ class SendPolicy {
         state.flags and (Protocol.FLAG_YOKE_ENABLED or Protocol.FLAG_THROTTLE_ENGAGED) != 0 ||
             state.rudder != 0 || state.steering != 0 || state.buttons and 0x100 != 0
 
-    fun waitMs(state: Protocol.State, now: Long, axisMs: Int = 10): Long {
+    fun waitMs(state: Protocol.State, now: Long, axisMs: Int = 10, idleMs: Int = 200): Long {
         val old = last ?: return 0L
         val important = state.flags != old.flags || state.throttle != old.throttle ||
             state.commandId != old.commandId || state.command != old.command || state.steering != old.steering ||
@@ -36,7 +36,7 @@ class SendPolicy {
             }
             continuous(state) -> maxOf(sentAt + 8, nextAxis)
             auxiliary || state.flags and (Protocol.FLAG_LINK_PROBE or Protocol.FLAG_RELEASE) != 0 -> sentAt + 40
-            else -> sentAt + 200
+            else -> sentAt + idleMs
         }
         return (deadline - now).coerceAtLeast(0)
     }

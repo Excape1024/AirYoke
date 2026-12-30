@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <DefineConstants>$(DefineConstants);AIRYOKE_CHECKS</DefineConstants>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <StartupObject>ContinuityLoop</StartupObject>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../bridge/*.cs;../../bridge/Link/*.cs;../../bridge/Sim/*.cs;../../bridge/Desktop/DesktopSettings.cs" />
+  </ItemGroup>
+</Project>

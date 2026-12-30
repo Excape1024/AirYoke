@@ -172,7 +172,7 @@ internal data class CockpitGeometry(val width: Int, val height: Int) {
             }
         }
 
-        fun computeLayout(w: Float, h: Float): Layout {
+        fun computeLayout(w: Float, h: Float, hasSecondLine: Boolean = true): Layout {
             val padX = 7f
             val padTop = 6f
             val padBottom = 7f
@@ -264,10 +264,11 @@ internal data class CockpitGeometry(val width: Int, val height: Int) {
             val trimMinCx = xCtr + 10f + trimHw
             val trimPluCx = xCtr + wCtr - 10f - trimHw
             val chipY = cardTop + centerH - 18f
-            val attTop = engineY + 11f
-            val attBot = chipY - 15f
+            // 同步 cockpit.html 的仪表安全边界。行数变化只移动圆面，不影响操纵坐标。
+            val attTop = if (hasSecondLine) engineY + 12f else cardTop + 37f
+            val attBot = chipY - 16f
             val attCy = (attTop + attBot) * 0.5f
-            val attR = minOf((attBot - attTop) * 0.485f, (wCtr - 28f) * 0.44f)
+            val attR = minOf(attBot - attTop, wCtr - 12f) * 0.5f
 
             val rudRailY = rudderY + rudderH * 0.65f
             val sideBtnHw = (wCtr * 0.088f).coerceIn(30f, 36f)

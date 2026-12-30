@@ -38,6 +38,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.WindowCompat
 import com.airyoke.ui.CockpitSafeInsets
+import com.airyoke.ui.CockpitInsetsGate
+import com.airyoke.ui.SafePadding
 import android.widget.Toast
 import com.airyoke.ui.glass.*
 import android.widget.ScrollView
@@ -49,6 +51,7 @@ import com.airyoke.core.ThrottleMonitor
 import com.airyoke.core.AutopilotDisconnectRequest
 import com.airyoke.core.ControlPipeline
 import com.airyoke.core.ThrottleState
+import com.airyoke.core.F18LeverDisplay
 import com.airyoke.core.AircraftType
 import com.airyoke.core.EngineFeedback
 import com.airyoke.core.FbwHandles
@@ -90,6 +93,7 @@ class MainActivity : AppCompatActivity() {
     private val throttleState = ThrottleState()
     private val throttleState2 = ThrottleState()
     private val genericThrottle = GenericThrottle()
+    private val f18Levers = F18LeverDisplay()
     private val generic get() = aircraft == AircraftType.GENERIC
     private val fbw get() = aircraft == AircraftType.FLYBYWIRE
     private val f18 get() = aircraft == AircraftType.F18
@@ -119,6 +123,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private lateinit var cockpit: CockpitSurface
+    private val insetGate = CockpitInsetsGate()
     private var profileDirty = true
     private var themeDirty = true
 
@@ -216,10 +221,18 @@ class MainActivity : AppCompatActivity() {
             put("manual",takeover)
             put("yoke",yoke)
             put("takeoverText",takeoverText)
-            put("hasThrottle",takeover || left != null || (generic && genericThrottle.writing))
-            put("throttle",if (generic && !takeover) 0.0 else target.toDouble())
-            put("engine1",left ?: JSONObject.NULL)
-            put("engine2",right ?: JSONObject.NULL)
+            if (f18) {
+                f18Levers.update(left, right)
+                put("hasThrottle",left != null && right != null)
+                put("throttle",f18Levers.manualPosition(genericThrottle.writing, target).toDouble())
+                put("engine1",f18Levers.left ?: JSONObject.NULL)
+                put("engine2",f18Levers.right ?: JSONObject.NULL)
+            } else {
+                put("hasThrottle",takeover || left != null || (generic && genericThrottle.writing))
+                put("throttle",if (generic && !takeover) 0.0 else target.toDouble())
+                put("engine1",left ?: JSONObject.NULL)
+                put("engine2",right ?: JSONObject.NULL)
+            }
             put("thrust",thrust ?: JSONObject.NULL)
             put("rudder",rudder.toDouble())
             put("spoilers",if (valid) binding.spoilerSlider.value.coerceIn(0f,1f).toDouble() else 0.0)
@@ -266,24 +279,6 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
         hideSystemBars()
         Palette.attach(binding.root)
-        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets ->
-            // 始终保留物理挖孔与可见系统按钮安全区；非分屏沉浸全屏下不再把隐藏/瞬态状态栏算成顶部留白。
-            val cutout = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.displayCutout())
-            val tappable = insets.getInsets(WindowInsetsCompat.Type.tappableElement())
-            val status = insets.getInsets(WindowInsetsCompat.Type.statusBars())
-            val safe = CockpitSafeInsets.compute(
-                cutout.left, cutout.top, cutout.right, cutout.bottom,
-                tappable.left, tappable.top, tappable.right, tappable.bottom,
-                status.top, isInMultiWindowMode,
-            )
-            if (view.paddingLeft != safe.left || view.paddingTop != safe.top ||
-                view.paddingRight != safe.right || view.paddingBottom != safe.bottom) {
-                if (::cockpit.isInitialized) cockpit.release()
-                view.setPadding(safe.left,safe.top,safe.right,safe.bottom)
-            }
-            insets
-        }
-        ViewCompat.requestApplyInsets(binding.root)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         store = CalibrationStore(this)
         yoke = store.loadYokeEngaged()
@@ -304,6 +299,40 @@ class MainActivity : AppCompatActivity() {
         setup()
         cockpit = CockpitSurface(this,binding,::setBrake,::interfaceAction)
         cockpit.start()
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
+            val cutout = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.displayCutout())
+            val physical = SafePadding(cutout.left, cutout.top, cutout.right, cutout.bottom)
+            val tappable = insets.getInsets(WindowInsetsCompat.Type.tappableElement())
+            // 部分设备在沉浸切换时先报告状态栏隐藏，随后才清除顶部可点区域。
+            val status = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars())
+            val safe = CockpitSafeInsets.compute(
+                physical.left, physical.top, physical.right, physical.bottom,
+                tappable.left, tappable.top, tappable.right, tappable.bottom,
+                status.top, isInMultiWindowMode,
+            )
+            applyPadding(insetGate.update(physical, safe, isInMultiWindowMode))
+            cockpit.updateGestureInsets(insets)
+            insets
+        }
+        ViewCompat.requestApplyInsets(binding.root)
+    }
+
+    private fun applyPadding(padding: SafePadding?) {
+        if (padding == null) return
+        // 控件共享同一个安全矩形，始终整列避开挖孔。
+        binding.root.setPadding(padding.left, padding.top, padding.right, padding.bottom)
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) insetGate.beginTouch()
+        val handled = super.dispatchTouchEvent(event)
+        // POINTER_UP 仍有另一只手在操纵。必须先让控件用旧坐标处理最后的 UP。
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL ||
+            (action == MotionEvent.ACTION_DOWN && !handled)) {
+            applyPadding(insetGate.endTouch())
+        }
+        return handled
     }
     private fun now() = SystemClock.elapsedRealtime()
     private fun live(): Boolean = status.ready && status.epoch == lastEpoch && link.epoch == lastEpoch &&
@@ -365,6 +394,7 @@ class MainActivity : AppCompatActivity() {
         if (selected == aircraft) return
         resetInputs()
         aircraft = selected
+        f18Levers.clear()
         loadControlProfile()
         telemetry = null; receivedAt = 0
         throttleState.reset(); throttleState2.reset()
@@ -577,12 +607,16 @@ class MainActivity : AppCompatActivity() {
         val epoch = link.epoch
         val incoming = link.feedback?.takeIf { it.epoch == epoch }
         val t = now()
+        val sessionChanged = epoch != lastEpoch
         val interrupted = continuity.interrupted(t, epoch)
         lastEpoch = epoch
         telemetry = incoming?.packet
         receivedAt = incoming?.at ?: 0
         if (interrupted) {
-            if (takeover || clUntil > t) toast("已交还油门，请重新接管")
+            if (takeover || clUntil > t) {
+                link.throttleStopped(if (sessionChanged) "链路暂停或重新握手" else "手机控制更新超时")
+                toast("已交还油门，请重新接管")
+            }
             resetInputs()
             throttleState.reset(); throttleState2.reset()
         }
@@ -591,6 +625,17 @@ class MainActivity : AppCompatActivity() {
         val wantsThrottle = (takeover && (!standard || genericThrottle.writing)) || returning
         throttleStatus = monitor.update(t, wantsThrottle, telemetry)
         if ((takeover || returning) && (!controlReady() || throttleStatus == ThrottleMonitor.State.STOPPED)) {
+            val packet = telemetry
+            link.throttleStopped(when {
+                packet == null || !status.ready -> "通信中断"
+                packet.aircraft != aircraft.wireId || packet.engineFlags and Protocol.ENGINE_MODEL_MISMATCH != 0 -> "机模不匹配"
+                packet.systemFlags and 1 == 0 -> "模拟器回读中断"
+                t - receivedAt >= 500 -> "遥测过期"
+                !generic && !EngineFeedback.leversValid(packet, aircraft.wireId, t - receivedAt) -> "双杆回读无效或过期"
+                packet.systemFlags and Protocol.SYSTEM_THROTTLE_REARM != 0 -> "桥接要求重新接管"
+                throttleStatus == ThrottleMonitor.State.STOPPED -> "油门写入未确认"
+                else -> "操纵条件未就绪"
+            })
             stopThrottle()
             toast("油门已暂停，待反馈恢复后重新接管")
         }
@@ -679,7 +724,7 @@ class MainActivity : AppCompatActivity() {
             leverValid -> (t.throttlePos+t.throttlePos2)*.5f
             else -> null
         },now())
-        if (mismatch) { throttleState.reset(); throttleState2.reset() }
+        if (mismatch) { throttleState.reset(); throttleState2.reset(); f18Levers.clear() }
         throttleState.receive(t?.throttlePos, leverValid)
         throttleState2.receive(t?.throttlePos2, leverValid)
         binding.throttleSlider.apply {
@@ -1007,11 +1052,13 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() { super.onResume(); hideSystemBars(); cockpit.resume(); sensor.start(); link.start(); handler.post(tick) }
     override fun onPause() {
         cockpit.pause()
+        applyPadding(insetGate.endTouch())
         GlassSheet.dismissFor(binding.root)
         handler.removeCallbacks(tick)
         resetInputs()
         publish(); sensor.stop(); link.stop()
         sample = null
+        f18Levers.clear()
         telemetry = null; receivedAt = 0
         showGear(GearIndication.UNKNOWN)
         super.onPause()
@@ -1022,6 +1069,7 @@ class MainActivity : AppCompatActivity() {
             hideSystemBars()
         } else if (::binding.isInitialized) {
             if (::cockpit.isInitialized) cockpit.release()
+            applyPadding(insetGate.endTouch())
             brake = false
             binding.brakeButton.isPressed = false
             binding.rudderSlider.release(notify = false)

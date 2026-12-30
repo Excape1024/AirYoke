@@ -115,7 +115,7 @@ class UdpLink(
         if (packet.port != Protocol.PORT || !isCurrent(own)) return
         val len = packet.length
 
-        when (Protocol.decodeHandshake(buf, len)) {
+        when (if (len == Protocol.HANDSHAKE_SIZE) Protocol.decodeHandshake(buf, len) else 0) {
             Protocol.KIND_BEACON -> {
                 val from = packet.address ?: return
                 synchronized(this) {
@@ -127,8 +127,11 @@ class UdpLink(
                 }
             }
             Protocol.KIND_DISCOVER -> Unit // 我们只发不收，忽略
-            else -> if (packet.address == bridgeAddress && len == Protocol.TELEMETRY_SIZE)
-                Protocol.decodeTelemetry(buf, len)?.let(onTelemetry)
+            else -> if (packet.address == bridgeAddress &&
+                (len == Protocol.TELEMETRY_SIZE || len == Protocol.MAX_TELEMETRY_SIZE)) {
+                val frame = Protocol.decodeTelemetry(buf, len)
+                if (frame != null && len == Protocol.wireSize(frame)) onTelemetry(frame)
+            }
         }
     }
 

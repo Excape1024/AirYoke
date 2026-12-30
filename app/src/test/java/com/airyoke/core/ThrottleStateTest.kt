@@ -84,4 +84,26 @@ class ThrottleStateTest {
     fun `拒绝非有限油门指令`() {
         ThrottleState().request(Float.NaN)
     }
+
+    @Test fun F18单侧丢失时仅保留最后双杆图形且不能作为接管依据() {
+        val view = F18LeverDisplay()
+        val state = ThrottleState()
+        view.update(.67f, .52f)
+        state.receive(.67f, true)
+        state.receive(null, false)
+        for (bad in listOf(null, Float.NaN, -1f, 1.1f)) {
+            view.update(.1f, bad)
+            view.update(bad, .2f)
+            assertEquals(.67f, view.left!!, .0001f)
+            assertEquals(.52f, view.right!!, .0001f)
+        }
+        assertFalse(state.takeOver())
+        assertEquals(.67f, view.manualPosition(false, .9f), .0001f)
+        assertEquals(.9f, view.manualPosition(true, .9f), .0001f)
+        view.update(.43f, .57f)
+        assertEquals(.43f, view.manualPosition(false, .9f), .0001f)
+        view.clear()
+        assertNull(view.left)
+        assertNull(view.right)
+    }
 }

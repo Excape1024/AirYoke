@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using AirYoke.Bridge.Link;
 
 namespace AirYoke.Bridge;
 
@@ -44,6 +45,50 @@ public static class Protocol
     public const int TelemetrySize = 122;
     public const int HandshakeSize = 6;
 
+    // 双路帧复用 v8 正文，版本改为 9，CRC 之前附加通道、代次与验证信息。
+    // 发现包始终保持协议八，协商成功前不得切换。CRC 只校验传输，授权由 LinkSeal 完成。
+    public const byte DualVersion = 9;
+    private const int ProofSize = 10 + LinkProof.TagSize;
+    public const int MaxStateSize = StateSize + ProofSize;
+    public const int MaxTelemetrySize = TelemetrySize + ProofSize;
+
+    public static int WireSize(in State state) => state.Proof == null ? StateSize : MaxStateSize;
+    public static int WireSize(in Telemetry telemetry) => telemetry.Proof == null ? TelemetrySize : MaxTelemetrySize;
+
+    private static int Finish(Span<byte> dst, int body, LinkProof? proof)
+    {
+        if (proof != null)
+        {
+            if (proof.Tag.Length != LinkProof.TagSize) throw new ArgumentException("验证字段长度不符", nameof(proof));
+            dst[body] = proof.Kind;
+            dst[body + 1] = proof.Route;
+            BinaryPrimitives.WriteInt32LittleEndian(dst[(body + 2)..], proof.Generation);
+            BinaryPrimitives.WriteInt32LittleEndian(dst[(body + 6)..], proof.Echo);
+            proof.Tag.CopyTo(dst[(body + 10)..]);
+            body += ProofSize;
+        }
+        BinaryPrimitives.WriteUInt16LittleEndian(dst[body..], Crc16(dst[..body]));
+        return body + 2;
+    }
+
+    private static bool TryReadFrame(ReadOnlySpan<byte> src, int legacySize, out LinkProof? proof)
+    {
+        proof = null;
+        if (src.Length < legacySize || BinaryPrimitives.ReadUInt16LittleEndian(src) != Magic ||
+            src[2] is not (Version or DualVersion)) return false;
+        bool dual = src[2] == DualVersion;
+        int body = legacySize - 2;
+        int length = body + (dual ? ProofSize : 0);
+        if (src.Length < length + 2 ||
+            BinaryPrimitives.ReadUInt16LittleEndian(src[length..]) != Crc16(src[..length])) return false;
+        if (dual)
+            proof = new LinkProof(src[body], src[body + 1],
+                BinaryPrimitives.ReadInt32LittleEndian(src[(body + 2)..]),
+                BinaryPrimitives.ReadInt32LittleEndian(src[(body + 6)..]),
+                src.Slice(body + 10, LinkProof.TagSize).ToArray());
+        return true;
+    }
+
     // 状态包 flags 位
     public const byte FlagCalibrated = 0x01;
     public const byte FlagLinkProbe = 0x02;
@@ -73,7 +118,7 @@ public static class Protocol
         int Session = 0,
         ushort SampleAgeMs = 0,
         ushort ControlAgeMs = 0,
-        int RequestId = 0, short Steering = 0, byte Command = 0, byte SteeringMode = 0, int CommandId = 0)
+        int RequestId = 0, short Steering = 0, byte Command = 0, byte SteeringMode = 0, int CommandId = 0, LinkProof? Proof = null)
     {
         public bool Calibrated => (Flags & FlagCalibrated) != 0;
         public bool TouchRudder => Session != 0 && (Buttons & ButtonTouchRudder) != 0;
@@ -132,16 +177,16 @@ public static class Protocol
         float Aoa = float.NaN,
         float LoadG = float.NaN,
         float TrimPct = float.NaN,
-        byte Ground = 0, byte SteeringStatus = 0);
+        byte Ground = 0, byte SteeringStatus = 0, LinkProof? Proof = null);
 
     // ---------------- 状态包 ----------------
 
     public static int EncodeState(in State s, Span<byte> dst)
     {
-        if (dst.Length < StateSize) throw new ArgumentException("缓冲区太小", nameof(dst));
+        if (dst.Length < WireSize(s)) throw new ArgumentException("缓冲区太小", nameof(dst));
 
         BinaryPrimitives.WriteUInt16LittleEndian(dst[..2], Magic);
-        dst[2] = Version;
+        dst[2] = s.Proof == null ? Version : DualVersion;
         dst[3] = s.Flags;
         BinaryPrimitives.WriteInt32LittleEndian(dst.Slice(4, 4), s.Seq);
         BinaryPrimitives.WriteInt16LittleEndian(dst.Slice(8, 2), s.Elevator);
@@ -159,10 +204,7 @@ public static class Protocol
         dst[38] = s.Command;
         dst[39] = s.SteeringMode;
         BinaryPrimitives.WriteInt32LittleEndian(dst[40..], s.CommandId);
-        BinaryPrimitives.WriteUInt16LittleEndian(
-            dst[44..], Crc16(dst[..44]));
-
-        return StateSize;
+        return Finish(dst, StateSize - 2, s.Proof);
     }
 
     /// <summary>
@@ -172,12 +214,7 @@ public static class Protocol
     public static bool TryDecodeState(ReadOnlySpan<byte> src, out State state)
     {
         state = default;
-        if (src.Length < StateSize) return false;
-        if (BinaryPrimitives.ReadUInt16LittleEndian(src[..2]) != Magic) return false;
-        if (src[2] != Version) return false;
-
-        ushort expected = BinaryPrimitives.ReadUInt16LittleEndian(src.Slice(StateSize - 2, 2));
-        if (expected != Crc16(src[..(StateSize - 2)])) return false;
+        if (!TryReadFrame(src, StateSize, out var proof)) return false;
 
         state = new State(
             Seq: BinaryPrimitives.ReadInt32LittleEndian(src.Slice(4, 4)),
@@ -194,7 +231,7 @@ public static class Protocol
             ControlAgeMs: BinaryPrimitives.ReadUInt16LittleEndian(src.Slice(30, 2)),
             RequestId: BinaryPrimitives.ReadInt32LittleEndian(src.Slice(32, 4)),
             Steering: BinaryPrimitives.ReadInt16LittleEndian(src[36..]), Command: src[38], SteeringMode: src[39],
-            CommandId: BinaryPrimitives.ReadInt32LittleEndian(src[40..]));
+            CommandId: BinaryPrimitives.ReadInt32LittleEndian(src[40..]), Proof: proof);
 
         return true;
     }
@@ -203,10 +240,10 @@ public static class Protocol
 
     public static int EncodeTelemetry(in Telemetry t, Span<byte> dst)
     {
-        if (dst.Length < TelemetrySize) throw new ArgumentException("缓冲区太小", nameof(dst));
+        if (dst.Length < WireSize(t)) throw new ArgumentException("缓冲区太小", nameof(dst));
 
         BinaryPrimitives.WriteUInt16LittleEndian(dst[..2], Magic);
-        dst[2] = Version;
+        dst[2] = t.Proof == null ? Version : DualVersion;
         dst[3] = t.SystemFlags;
         BinaryPrimitives.WriteInt32LittleEndian(dst.Slice(4, 4), t.Seq);
         BinaryPrimitives.WriteSingleLittleEndian(dst.Slice(8, 4), t.AirspeedKt);
@@ -245,22 +282,16 @@ public static class Protocol
         BinaryPrimitives.WriteSingleLittleEndian(dst[114..], t.TrimPct);
         dst[118] = t.Ground;
         dst[119] = t.SteeringStatus;
-        BinaryPrimitives.WriteUInt16LittleEndian(
-            dst[120..], Crc16(dst[..120]));
-
-        return TelemetrySize;
+        return Finish(dst, TelemetrySize - 2, t.Proof);
     }
 
     public static bool TryDecodeTelemetry(ReadOnlySpan<byte> src, out Telemetry telemetry)
     {
         telemetry = default;
-        if (src.Length < TelemetrySize) return false;
-        if (BinaryPrimitives.ReadUInt16LittleEndian(src[..2]) != Magic) return false;
-        if (src[2] != Version) return false;
+        if (!TryReadFrame(src, TelemetrySize, out var proof)) return false;
 
-        ushort expected = BinaryPrimitives.ReadUInt16LittleEndian(src.Slice(TelemetrySize - 2, 2));
-        if (expected != Crc16(src[..(TelemetrySize - 2)])) return false;
-
+        // 避免不同布尔字节在验签重编码时归一化成同一个值。
+        if (proof != null && (src[32] > 1 || src[34] > 1 || src[44] > 1)) return false;
         telemetry = new Telemetry(
             Seq: BinaryPrimitives.ReadInt32LittleEndian(src.Slice(4, 4)),
             AirspeedKt: BinaryPrimitives.ReadSingleLittleEndian(src.Slice(8, 4)),
@@ -297,7 +328,7 @@ public static class Protocol
             Aoa: BinaryPrimitives.ReadSingleLittleEndian(src[106..]),
             LoadG: BinaryPrimitives.ReadSingleLittleEndian(src[110..]),
             TrimPct: BinaryPrimitives.ReadSingleLittleEndian(src[114..]),
-            Ground: src[118], SteeringStatus: src[119]);
+            Ground: src[118], SteeringStatus: src[119], Proof: proof);
 
         return true;
     }

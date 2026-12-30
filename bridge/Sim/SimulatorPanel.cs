@@ -43,25 +43,41 @@ public sealed partial class SimConnectOutput
         lock (_telemetry) { _telemetry[index] = value; _telemetryTimes[index] = _clock(); }
     }
 
-    private bool F18LeversReady() =>
-        PanelValue(FieldThrottleLever) is >= 0 and <= 1.01f && PanelValue(26) is >= 0 and <= 1.01f;
+    // 双杆必须属于同一次读取时刻，避免正好跨过 500 ms 边界时有效位与数值矛盾。
+    private bool F18LeversReady()
+    {
+        lock (_telemetry) return F18Pair(FieldThrottleLever, 26, 1.01, _clock(), out _);
+    }
+
+    // 调用方持有 _telemetry 锁。年龄取双发中较旧的一侧。
+    private bool F18Pair(int left, int right, double max, long now, out long age)
+    {
+        long at = Math.Min(_telemetryTimes[left], _telemetryTimes[right]);
+        age = now - at;
+        return at > 0 && age is >= 0 and < 500 &&
+            _telemetry[left] >= 0 && _telemetry[left] <= max &&
+            _telemetry[right] >= 0 && _telemetry[right] <= max;
+    }
 
     private Protocol.Telemetry AddPanel(Protocol.Telemetry t)
     {
         if (!_aircraftTelemetry.IsF18) return t with { EngineFlags = 16, EngineAgeMs = ushort.MaxValue };
         lock (_telemetry)
         {
-            bool levers = F18LeversReady();
-            bool engines = PanelValue(27) is >= 0 and <= 120 && PanelValue(28) is >= 0 and <= 120;
-            long at = levers ? Math.Min(_telemetryTimes[FieldThrottleLever], _telemetryTimes[26]) : long.MaxValue;
-            if (engines) at = Math.Min(at, Math.Min(_telemetryTimes[27], _telemetryTimes[28]));
+            long now = _clock();
+            bool levers = F18Pair(FieldThrottleLever, 26, 1.01, now, out long leverAge);
+            bool engines = F18Pair(27, 28, 120, now, out long engineAge);
+            // 协议八只有一个年龄字段。滞后的 N1 不能让新杆位在手机端提前过期，
+            // 也不能用新杆位的时间冒充 N1 时间。保留足够回传余量，否则暂停显示 N1。
+            if (levers && engineAge > leverAge && engineAge >= Protocol.ControlLimitMs) engines = false;
+            long age = Math.Max(levers ? leverAge : 0, engines ? engineAge : 0);
             return t with
             {
                 EngineFlags = (byte)((levers ? 5 : 0) | (engines ? 2 : 0)),
-                EngineAgeMs = at == long.MaxValue ? ushort.MaxValue : (ushort)Math.Clamp(_clock() - at, 0, 65535),
-                ThrottlePos = levers ? Math.Min(1f, PanelValue(FieldThrottleLever)) : 0,
-                ThrottlePos2 = levers ? Math.Min(1f, PanelValue(26)) : 0,
-                N1Left = engines ? PanelValue(27) : 0, N1Right = engines ? PanelValue(28) : 0,
+                EngineAgeMs = levers || engines ? (ushort)age : ushort.MaxValue,
+                ThrottlePos = levers ? Math.Min(1f, (float)_telemetry[FieldThrottleLever]) : 0,
+                ThrottlePos2 = levers ? Math.Min(1f, (float)_telemetry[26]) : 0,
+                N1Left = engines ? (float)_telemetry[27] : 0, N1Right = engines ? (float)_telemetry[28] : 0,
                 SteerLimit = PanelValue(15), WheelAngle = PanelValue(16), SteerInput = PanelValue(17),
                 GearNose = PanelValue(18), GearLeft = PanelValue(19), GearRight = PanelValue(20),
                 Mach = PanelValue(21), Aoa = PanelValue(22), LoadG = PanelValue(23), TrimPct = PanelValue(24),

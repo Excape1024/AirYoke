@@ -2,6 +2,8 @@ package com.airyoke.ui
 
 import android.annotation.SuppressLint
 import android.graphics.Color
+import android.graphics.Rect
+import androidx.core.view.WindowInsetsCompat
 import android.util.Log
 import android.view.MotionEvent
 import android.view.View
@@ -56,18 +58,55 @@ internal class CockpitSurface(
     private val dispatch = SurfaceDispatchPolicy()
     private var lastStateJson: String? = null
     private var lastSnapshot: (() -> JSONObject)? = null
-    private var cachedGeometry: CockpitGeometry? = null
+    private var targets: CockpitTouchTargets? = null
+    private val holdSlop = ViewConfiguration.get(activity).scaledTouchSlop.toFloat()
+    private var zones: CockpitGestureZones? = null
+    private var appliedZones = emptyList<GestureZone>()
     private val glassHealth = CockpitGlassHealth(
         alreadyNotifiedDegraded = { degradedNotified },
         markNotifiedDegraded = { degradedNotified = true },
     )
     private var lastLoggedDegradedReason: String? = null
-    private fun geometryFor(w: Int, h: Int): CockpitGeometry {
-        val current = cachedGeometry
-        if (current != null && current.width == w && current.height == h) return current
-        return CockpitGeometry(w, h).also { cachedGeometry = it }
+    private fun targetsFor(w: Int, h: Int): CockpitTouchTargets {
+        val density = activity.resources.displayMetrics.density
+        val current = targets
+        if (current != null && current.geometry.width == w && current.geometry.height == h &&
+            current.density == density) return current
+        return CockpitTouchTargets(CockpitGeometry(w, h), density).also { targets = it }
     }
+
+    fun updateGestureInsets(insets: WindowInsetsCompat) {
+        fun edges(mask: Int) = insets.getInsetsIgnoringVisibility(mask).let {
+            SafePadding(it.left, it.top, it.right, it.bottom)
+        }
+        zones = CockpitGestureZones(edges(WindowInsetsCompat.Type.systemGestures()),
+            edges(WindowInsetsCompat.Type.mandatorySystemGestures()))
+    }
+
+    private fun setExclusions(next: List<GestureZone>) {
+        if (next == appliedZones) return
+        appliedZones = next
+        b.cockpitHost.systemGestureExclusionRects = next.map { Rect(it.left, it.top, it.right, it.bottom) }
+    }
+
+    private fun updateExclusions(state: JSONObject) {
+        val edges = zones ?: return
+        val host = b.cockpitHost
+        if (!visible || back.isEnabled || !activity.hasWindowFocus() || host.width <= 0 || host.height <= 0) {
+            setExclusions(emptyList())
+            return
+        }
+        val map = targetsFor(host.width, host.height)
+        val padding = SafePadding(host.left, host.top, b.root.width - host.right, b.root.height - host.bottom)
+        // 使用与画面相同的手柄值和机型卡位映射，尤其是 F18 首次拖动前的回读。
+        fun handle(axis: AxisSliderView, key: String): Float? =
+            if (!axis.isEnabled) null else axis.fraction(state.getDouble(key).toFloat())
+        setExclusions(edges.forRails(map.geometry, map.density, padding,
+            handle(b.throttleSlider, "throttle"), handle(b.flapsSlider, "flaps"), b.rudderSlider.isEnabled, f18))
+    }
+
     companion object {
+        private val HOLD_BUTTONS = setOf("nws", "gear", "settings")
         // 同一进程内最多温和提示一次降级或回退，避免 Activity 重建或连续帧触发循环弹窗。
         @Volatile private var degradedNotified = false
         @Volatile private var fallbackNotified = false
@@ -120,9 +159,16 @@ internal class CockpitSurface(
                     return true
                 }
             }
+            b.cockpitHost.addOnLayoutChangeListener { _, l, t, r, bottom, oldL, oldT, oldR, oldBottom ->
+                // 真实窗口发生变化时，旧的按压不能套用到新坐标系。
+                if (l != oldL || t != oldT || r != oldR || bottom != oldBottom) {
+                    if (contacts.isNotEmpty()) release()
+                    setExclusions(emptyList())
+                }
+            }
             view.setOnTouchListener { _, e ->
                 if (active && visible && view.width > 0 && view.height > 0) {
-                    touch(e,geometryFor(view.width,view.height))
+                    touch(e, targetsFor(view.width, view.height))
                 }
                 true
             }
@@ -152,6 +198,7 @@ internal class CockpitSurface(
         if (!alive) return
         release()
         alive = false
+        setExclusions(emptyList())
         lastSnapshot = null
         lastStateJson = null
         dispatch.reset()
@@ -175,6 +222,7 @@ internal class CockpitSurface(
     fun pause() {
         if (!alive) return
         active = false
+        setExclusions(emptyList())
         visible = false
         release()
         queue = JSONArray()
@@ -223,6 +271,7 @@ internal class CockpitSurface(
         }
         val hasEvents = queue.length() > 0
         val state = snapshot()
+        updateExclusions(state)
         val stateJson = state.toString()
         val stateChanged = layoutChanged || stateJson != lastStateJson
         if (!dispatch.shouldSend(now, firstFrame, back.isEnabled, hasEvents, stateChanged)) {
@@ -301,7 +350,7 @@ internal class CockpitSurface(
     /** 从可见画布的设计坐标换算到屏幕。只在按下二级入口时计算一次。 */
     fun sheetOrigin(rect: JSONArray): android.graphics.RectF {
         val host = b.cockpitHost
-        val g = geometryFor(host.width,host.height)
+        val g = targetsFor(host.width, host.height).geometry
         val location = IntArray(2)
         host.getLocationOnScreen(location)
         fun x(i: Int) = location[0] + g.screenX(rect.getDouble(i).toFloat())
@@ -324,7 +373,15 @@ internal class CockpitSurface(
         enqueue("cancelAll")
     }
 
-    private fun touch(e: MotionEvent, g: CockpitGeometry) {
+    private fun stillOnButton(c: Contact, map: CockpitTouchTargets, x: Float, y: Float): Boolean {
+        if (map.hit(x, y, f18, trim) != c.id) return false
+        // 双用途按键滑出系统触摸容差后作废，不能把取消的长按解释成短按。
+        if (!f18 || c.id !in HOLD_BUTTONS) return true
+        return kotlin.math.hypot(x - c.startX, y - c.startY) * map.geometry.scale <= holdSlop
+    }
+
+    private fun touch(e: MotionEvent, map: CockpitTouchTargets) {
+        val g = map.geometry
         val i = e.actionIndex
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
@@ -332,7 +389,7 @@ internal class CockpitSurface(
                 val x = g.x(e.getX(i))
                 val y = g.y(e.getY(i))
                 val p = e.getPointerId(i)
-                val id = if (back.isEnabled) "panel" else g.hit(x,y,f18,trim) ?: return
+                val id = if (back.isEnabled) "panel" else map.hit(x, y, f18, trim) ?: return
                 if (contacts.values.any { it.id == id }) return
                 if (axes[id]?.isEnabled == false || buttons[id]?.isEnabled == false) return
                 if (id == "settings" || id == "aircraft") {
@@ -361,7 +418,7 @@ internal class CockpitSurface(
                             continue
                         }
                         axis.canvasTouch(MotionEvent.ACTION_MOVE,g.fraction(c.id,x,y,f18),e.getY(index))
-                    } else if (c.id != "panel" && c.id != "brake" && g.hit(x,y,f18,trim) != c.id) {
+                    } else if (c.id != "panel" && c.id != "brake" && !stillOnButton(c, map, x, y)) {
                         c.canceled = true
                     }
                     enqueue("move",p,x,y,c.id)
@@ -377,17 +434,17 @@ internal class CockpitSurface(
                 val id = c.id
                 val axis = axes[id]
                 val canceled = c.canceled || (e.flags and MotionEvent.FLAG_CANCELED) != 0 ||
-                    (axis == null && id != "panel" && g.hit(x,y,f18,trim) != id)
+                    (axis == null && id != "panel" && !stillOnButton(c, map, x, y))
                 if (id == "brake") brake(false)
                 if (axis != null) axis.canvasTouch(if (canceled) MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP,
                     g.fraction(id,x,y,f18),e.getY(i))
                 var longPress = false
                 if (!canceled && id != "panel" && axis == null) {
                     val held = e.eventTime - c.at >= ViewConfiguration.getLongPressTimeout()
-                    val steady = kotlin.math.hypot(x-c.startX,y-c.startY) < 14f
-                    if (held && steady && f18 && id in listOf("nws","gear","settings")) {
+                    if (held && f18 && id in HOLD_BUTTONS) {
                         val target = if (id == "settings") b.settingsButton else buttons[id]
-                        longPress = target?.takeIf { it.isEnabled }?.performLongClick() == true
+                        longPress = true
+                        target?.takeIf { it.isEnabled }?.performLongClick()
                     }
                     if (!longPress) {
                         if (id == "aircraft" || id == "settings") {

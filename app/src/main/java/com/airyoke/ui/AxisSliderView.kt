@@ -70,7 +70,7 @@ class AxisSliderView @JvmOverloads constructor(context: Context, attrs: Attribut
     private val start get() = if (orientation == Orientation.VERTICAL) dp(if (feedbackMode) 83f else 70f) else minOf(dp(35f),width*.23f)
     private val end get() = if (orientation == Orientation.VERTICAL) height - dp(24f) else width - start
     private val zero get() = if (bipolar) 0.5f else reverseDetentFraction.coerceIn(0f, .45f)
-    private fun fraction(v: Float): Float {
+    internal fun fraction(v: Float): Float {
         val f = if (travelMap.isNotEmpty()) LeverMapping.interpolate(v, travelMap)
             else if (v >= 0) zero + v * (1 - zero) else zero + v * zero
         return if (reversed) 1 - f else f

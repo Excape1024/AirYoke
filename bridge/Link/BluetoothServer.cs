@@ -62,7 +62,7 @@ public sealed class BluetoothServer : IDisposable
                 own = _listener!.Accept();
                 own.SendTimeout = 200;
                 own.ReceiveTimeout = 3000;
-                _client = own;
+                lock (_txGate) { _client = own; _pending = null; }
                 Remote = "已配对手机";
                 _log("蓝牙连接建立，等待协议八握手");
                 var decoder = new StateStreamDecoder();
@@ -78,7 +78,10 @@ public sealed class BluetoothServer : IDisposable
             { if (!_stop.IsCancellationRequested) _log($"蓝牙连接结束：{e.Message}"); }
             finally
             {
-                if (ReferenceEquals(_client, own)) _client = null;
+                lock (_txGate)
+                {
+                    if (ReferenceEquals(_client, own)) { _client = null; _pending = null; }
+                }
                 own?.Dispose();
                 Remote = "等待已配对手机";
             }
@@ -93,21 +96,21 @@ public sealed class BluetoothServer : IDisposable
 
     private void SendLoop()
     {
-        var packet = new byte[Protocol.TelemetrySize];
+        var packet = new byte[Protocol.MaxTelemetrySize];
         while (!_stop.IsCancellationRequested)
         {
             _wake.WaitOne(100);
             Protocol.Telemetry? value;
-            lock (_txGate) { value = _pending; _pending = null; }
-            var own = _client;
+            Socket? own;
+            lock (_txGate) { value = _pending; _pending = null; own = _client; }
             if (own == null || value == null) continue;
             try
             {
-                Protocol.EncodeTelemetry(value.Value, packet);
+                int length = Protocol.EncodeTelemetry(value.Value, packet);
                 int offset = 0;
-                while (offset < packet.Length)
+                while (offset < length)
                 {
-                    int sent = own.Send(packet, offset, packet.Length - offset, SocketFlags.None);
+                    int sent = own.Send(packet, offset, length - offset, SocketFlags.None);
                     if (sent == 0) throw new SocketException((int)SocketError.ConnectionReset);
                     offset += sent;
                 }
@@ -164,7 +167,7 @@ public sealed class BluetoothServer : IDisposable
                 var address = endpoint.Serialize();
                 var p = Marshal.AllocHGlobal(address.Size); _allocations.Add(p);
                 Marshal.Copy(Enumerable.Range(0, address.Size).Select(i => address[i]).ToArray(), 0, p, address.Size);
-                var name = Marshal.StringToHGlobalUni("AirYoke 2.0"); _allocations.Add(name);
+                var name = Marshal.StringToHGlobalUni("AirYoke 4.0 RC2"); _allocations.Add(name);
                 _query = new QuerySet
                 {
                     Size = Marshal.SizeOf<QuerySet>(), Name = name, ClassId = Allocate(ServiceId), Namespace = 16,

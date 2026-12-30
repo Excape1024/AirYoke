@@ -12,8 +12,8 @@ android {
         applicationId = "com.airyoke.glass24r5"
         minSdk = 33
         targetSdk = 35
-        versionCode = 34
-        versionName = "3.0"
+        versionCode = 35
+        versionName = "4.0.0-rc.2"
     }
 
     buildTypes {
@@ -37,7 +37,6 @@ android {
         create("preview") {
             initWith(getByName("release"))
             applicationIdSuffix = ".preview"
-            versionNameSuffix = "-preview"
             matchingFallbacks += "release"
         }
     }

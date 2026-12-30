@@ -19,6 +19,27 @@ internal static class Checks
         }
         if (args.Length == 2 && args[0] == "--touch-vectors") return TouchAxisCheck.Verify(args[1]);
         if (args.Length == 3 && args[0] == "--fbw-frames") return FbwFrames.Verify(args[1], args[2]);
+        if (args is ["--incident-example", var folder]) return IncidentCheck.Example(folder);
+        if (args is ["--landing-example", var path]) return LandingCheck.Example(path);
+        if (args is ["--landing-check"]) return LandingCheck.Run();
+        if (args is ["--tcp-check"]) return await TcpServerCheck.Run();
+        if (args is ["--adb-check"]) { await AdbReverseCheck.Run(); return 0; }
+        if (args is ["--f18-check"]) { F18LinkCheck.Run(); return 0; }
+        if (args is ["--stress"]) { ContinuityStress.Run(); return 0; }
+        if (args is ["--soak" or "--soak-live", var length] && int.TryParse(length, out int minutes)
+            && minutes is 30 or 120 or 480)
+        {
+            ContinuityStress.Soak(minutes, args[0] == "--soak-live");
+            return 0;
+        }
+        WireCheck.Run();
+        ContinuityGateCheck.Run();
+        IncidentCheck.Run();
+        await AdbReverseCheck.Run();
+        int tcpResult = await TcpServerCheck.Run();
+        if (tcpResult != 0) return tcpResult;
+        F18LinkCheck.Run();
+        LandingCheck.Run();
         TouchAxisCheck.Run();
         int result = await Bridge.Program.Main(["--selftest"]);
         if (result != 0) return result;

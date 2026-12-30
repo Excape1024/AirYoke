@@ -32,6 +32,8 @@ class LinkManager(
         var writingSince = -1L
         var sendFailed = false
         var activeSince = -1L
+        var faultSince = -1L
+        var retryPaired = false
     }
 
     private val appContext = context.applicationContext
@@ -43,6 +45,16 @@ class LinkManager(
     @Volatile private var closing = false
     private var route: Route? = null
     private var health: LinkHealth? = null
+    private var dual: DualSession? = null
+    private var reserve: Route? = null
+    private var reserveSince = 0L
+    private var reserveThread: Thread? = null
+    private var sequence = 0
+    private var lastFrame: Protocol.State? = null
+    private var changes = 0
+    private val incidents = IncidentRecorder(runCatching {
+        appContext.getExternalFilesDir(null)?.resolve("Incidents")
+    }.getOrNull())
     private var stats = LinkMetrics()
     private var sentCount = 0L
     private var measuredHz = 0f
@@ -55,15 +67,64 @@ class LinkManager(
     private var supervisorThread: Thread? = null
     private fun now() = SystemClock.elapsedRealtime()
     private fun live(gen: Int) = running && generation.get() == gen
-    @Synchronized fun diagnostics(): String = stats.describe(now(), health)
+    @Synchronized fun diagnostics(): String {
+        val d = dual
+        val r = reserve
+        val t = now()
+        val detail = if (d?.enrolled != true) "单通道" else {
+            val status = when {
+                d.claiming -> "交接确认中"
+                r == null -> "正在查找备用通道"
+                d.standby.ready(t) -> "备用 ${r.name} 就绪"
+                else -> "正在验证 ${r.name}"
+            }
+            "$status　主备切换 $changes 次\n主路往返 / 波动　${d.activeQuality.smoothed} / ${d.activeQuality.jitter} 毫秒"
+        }
+        return "$detail\n" + stats.describe(t, health)
+    }
+    @Synchronized fun throttleStopped(reason: String) {
+        incidents.trigger(now(), "油门保护 · $reason")
+        stats.throttleStops++
+        stats.lastThrottleStop = reason
+        Log.i(TAG, "油门保护 · $reason")
+    }
 
     @Synchronized private fun acceptTelemetry(gen: Int, source: Channel, t: Protocol.Telemetry) {
-        if (!live(gen) || source != route?.channel) return
+        if (!live(gen)) return
         val h = health ?: return
         val time = now()
+        val d = dual
+        val primary = source == route?.channel
+        val proof = t.proof
+        if (d != null) {
+            if (proof == null || proof.route != Continuity.route(source) ||
+                proof.generation != d.generation || proof.echo != t.ackSeq ||
+                t.ackSession != h.session || !d.seal.verify(t)) { stats.rejected++; return }
+            if (!primary) {
+                if (source == reserve?.channel && (proof.kind == Continuity.BEAT || proof.kind == Continuity.WARMING))
+                    d.standby.accept(t, time)
+                return
+            }
+            if (proof.kind != Continuity.CONTROL) return
+        } else {
+            if (!primary || proof != null) return
+            if (source == Channel.BLUETOOTH && t.ackRequestId == Continuity.SUPPORT && h.matchesProbe(t, time)) {
+                dual = DualSession(ByteArray(LinkProof.TAG_SIZE).also(random::nextBytes))
+                LockSupport.unpark(senderThread)
+                return
+            }
+        }
         val previous = h.phase
         if (!h.accept(t, time)) { stats.rejected++; return }
-        if (h.advanced) stats.rtt.add(h.rtt)
+        if (h.advanced) {
+            stats.rtt.add(h.rtt)
+            if (d?.claiming == true) {
+                changes++
+                incidents.trigger(time, "主备交接已确认 · ${route?.name}")
+            }
+            d?.confirmed(t)
+            d?.activeQuality?.measure(h.rtt)
+        }
         if (previous != LinkHealth.Phase.ACTIVE) {
             // 握手或暂停期间的触摸不得成为恢复后的第一条指令。
             clearInputs()
@@ -74,7 +135,7 @@ class LinkManager(
             LockSupport.unpark(supervisorThread)
         }
         if (closing && t.ackRequestId == releaseRequest) releaseAcknowledged = true
-        feedback = Feedback(t, time, epoch)
+        feedback = Feedback(if (proof == null) t else t.copy(proof = null), time, epoch)
     }
 
     @Synchronized fun start() {
@@ -85,8 +146,10 @@ class LinkManager(
         closing = false
         stats = LinkMetrics()
         sentCount = 0
+        sequence = 0
+        changes = 0
         measuredHz = 0f
-        senderThread = thread(name = "link-sender", isDaemon = true) { senderLoop(gen) }
+        startSender(gen)
         supervisorThread = thread(name = "link-supervisor", isDaemon = true) { supervisorLoop(gen) }
     }
 
@@ -94,6 +157,8 @@ class LinkManager(
         running = false
         generation.incrementAndGet()
         val previous = route
+        endDual()
+        incidents.close()
         route = null
         health = null
         clearInputs()
@@ -148,7 +213,17 @@ class LinkManager(
         epoch++
     }
 
+    private fun endDual() {
+        dual = null
+        lastFrame = null
+        val old = reserve
+        reserve = null
+        LockSupport.unpark(reserveThread)
+        if (old != null) thread(name = "standby-close", isDaemon = true) { old.close() }
+    }
+
     private fun beginSession(time: Long) {
+        endDual()
         val old = health?.session
         var id: Int
         do { id = random.nextInt() } while (id == 0 || id == old)
@@ -172,11 +247,29 @@ class LinkManager(
         val time = now()
         if (active.activeSince >= 0 && time - active.activeSince >= 3000 && h.phase == LinkHealth.Phase.ACTIVE)
             retry.healthy()
+        maintainReserve(gen, active, time)
         val connected = !active.sendFailed && active.connected()
-        when (h.action(time, connected, active.writingSince)) {
+        if (tryTransfer(gen, active, h, time, connected)) return null
+        // 主连接关闭恰好碰上备用心跳写入时，给在途回包一次完成机会。
+        // 不重发旧值，不延长任何帧的 200 ms 有效期，桥接独立负责过期释放。
+        val d = dual
+        if (!connected && d != null && !d.claiming && reserve != null &&
+            h.phase == LinkHealth.Phase.ACTIVE && d.standby.lastReply >= 0) {
+            if (active.faultSince < 0) active.faultSince = time
+            if (time - active.faultSince < 60 && time - h.lastProgress < 145 &&
+                time - d.standby.lastReply <= 150 && time - latest.updatedAt in 0..120L) return null
+            Log.i(TAG, "备用通道未满足交接条件，连续确认 ${d.standby.consecutive}，" +
+                "回包间隔 ${time - d.standby.lastReply} ms，控制年龄 ${time - latest.updatedAt} ms")
+        }
+        val action = h.action(time, connected, active.writingSince)
+        // 已经触发保护的会话须重新协商密钥，不能只在有线通道上恢复为未认证的热备。
+        active.retryPaired = d != null && active.channel != Channel.BLUETOOTH
+        val reconnect = action == LinkHealth.Action.RENEW && active.retryPaired
+        when (if (reconnect) LinkHealth.Action.REOPEN else action) {
             LinkHealth.Action.KEEP -> return null
             LinkHealth.Action.RELEASE -> {
                 val why = if (time - h.lastTelemetry < 150) "电脑确认停滞" else "遥测中断"
+                incidents.trigger(time, why)
                 stats.interrupted(time, why, false)
                 stats.pauses++
                 clearInputs()
@@ -190,13 +283,16 @@ class LinkManager(
             }
             LinkHealth.Action.REOPEN -> {
                 val why = when {
+                    reconnect -> "双链路会话重新协商"
                     active.sendFailed -> "发送失败"
                     !connected -> "通道关闭"
                     active.writingSince >= 0 && time - active.writingSince >= 650 -> "写入阻塞"
                     else -> "握手超时"
                 }
+                incidents.trigger(time, why)
                 stats.interrupted(time, why, true)
                 Log.i(TAG, "${active.channel} $why，重新连接")
+                endDual()
                 route = null
                 health = null
                 clearInputs()
@@ -211,6 +307,8 @@ class LinkManager(
         if (!live(gen)) return
         val current = route
         val h = health
+        incidents.sample(now(), current?.channel?.name ?: "NONE", lastFrame,
+            feedback?.packet, h?.rtt ?: -1, h?.pending() ?: -1)
         val message = when (h?.phase) {
             LinkHealth.Phase.ACTIVE -> current?.name
             LinkHealth.Phase.HOLD -> "通信停顿 · 暂停操纵"
@@ -225,16 +323,28 @@ class LinkManager(
         val retry = RetrySchedule()
         var searching = "正在查找电脑"
         var nextAttempt = 0L
+        var retryAdbFirst = false
         while (live(gen)) {
             try {
                 val removed = checkHealth(gen, retry)
                 if (removed != null) {
+                    // 只给已工作过的 ADB 一次优先恢复机会，失败后仍按原顺序回退。
+                    retryAdbFirst = !removed.retryPaired &&
+                        removed.channel == Channel.ADB_REVERSE_TCP && removed.activeSince >= 0
                     removed.close()
                     nextAttempt = retry.next
                     searching = "连接中断 · 正在恢复"
                 }
                 report(gen, searching)
                 if (live(gen) && !closing && synchronized(this) { route == null } && now() >= nextAttempt) {
+                    if (retryAdbFirst) {
+                        retryAdbFirst = false
+                        val adb = findAdb(gen)
+                        if (adb != null) {
+                            if (!attach(gen, adb)) adb.close()
+                            continue
+                        }
+                    }
                     val address = bluetoothAddress()
                     if (!address.isNullOrBlank() && now() >= retry.next) {
                         val radio = BluetoothLink(appContext) { acceptTelemetry(gen, Channel.BLUETOOTH, it) }
@@ -267,6 +377,7 @@ class LinkManager(
                     if (!live(gen)) return
                     stats.interrupted(now(), "连接检查异常", true)
                     val previous = route
+                    endDual()
                     route = null
                     health = null
                     clearInputs()
@@ -278,6 +389,142 @@ class LinkManager(
                 searching = "正在重试连接"
             }
         }
+    }
+
+    // 与主路调度完全分开。扫描、拨号和写入只在后台线程进行。
+    private fun maintainReserve(gen: Int, owner: Route, time: Long) {
+        val d = dual ?: return
+        if (!d.enrolled) return
+        if (d.claiming && time - d.switchedAt >= 170) {
+            // 不知道桥接是否已经交接时禁止盲目退回旧代次。
+            owner.sendFailed = true
+        }
+        val other = reserve
+        if (other != null && (other.sendFailed || !other.connected() ||
+                other.writingSince >= 0 && time - other.writingSince > 300 ||
+                time - maxOf(reserveSince, d.standby.lastReply) > 1500)) {
+            reserve = null
+            if (d.standby.lastReply >= 0) incidents.trigger(time, "备用通道失效 · ${other.name}")
+            d.standby = StandbyHealth()
+            thread(name = "standby-close", isDaemon = true) { other.close() }
+        }
+        if (reserveThread?.isAlive != true) {
+            reserveThread = thread(name = "link-standby", isDaemon = true) { reserveLoop(gen, d) }
+        }
+    }
+
+    private fun openReserve(gen: Int, owner: Channel, preferAdb: Boolean): Route? {
+        if (owner == Channel.BLUETOOTH) return if (preferAdb) findAdb(gen) ?: findWired(gen) else findWired(gen)
+        val address = bluetoothAddress()?.takeIf { it.isNotBlank() } ?: return null
+        val radio = BluetoothLink(appContext) { acceptTelemetry(gen, Channel.BLUETOOTH, it) }
+        return if (radio.connect(address)) Route(Channel.BLUETOOTH, "蓝牙", { radio.ready },
+            radio::send, radio::close) else null
+    }
+
+    private fun reserveLoop(gen: Int, d: DualSession) {
+        val buffer = ByteArray(Protocol.MAX_STATE_SIZE)
+        val retry = RetrySchedule()
+        var preferAdb = true
+        while (live(gen) && !closing) {
+            var search: Route? = null
+            var target: Route? = null
+            val time = now()
+            synchronized(this) {
+                if (!live(gen) || closing || dual !== d) return
+                val other = reserve
+                if (other == null) {
+                    if (time >= retry.next) search = route
+                } else if (other.writingSince < 0 && !other.sendFailed && !d.claiming) {
+                    val h = health ?: return
+                    val beat = Protocol.State(sequence++, Protocol.FLAG_LINK_PROBE or
+                        Protocol.aircraftFlags(latest.aircraft), 0, 0, 0, 0, 0, 0, time.toInt(), h.session)
+                    val signed = d.seal.sign(beat, Continuity.BEAT,
+                        Continuity.route(other.channel), d.generation, d.standby.echo)
+                    Protocol.encodeState(signed, buffer)
+                    d.standby.sending(beat.seq, time)
+                    other.writingSince = time
+                    target = other
+                }
+            }
+            val owner = search
+            if (owner != null) {
+                val candidate = try { openReserve(gen, owner.channel, preferAdb) } catch (_: Exception) { null }
+                if (owner.channel == Channel.BLUETOOTH) preferAdb = !preferAdb
+                if (candidate == null) retry.failed(now()) else {
+                    val stored = synchronized(this) {
+                        if (!live(gen) || closing || dual !== d || owner !== route || reserve != null) false
+                        else {
+                            reserve = candidate
+                            reserveSince = now()
+                            d.standby = StandbyHealth()
+                            true
+                        }
+                    }
+                    if (!stored) candidate.close() else retry.healthy()
+                }
+            }
+            val output = target
+            if (output != null) {
+                val sent = try { output.write(buffer) } catch (_: Exception) { false }
+                synchronized(this) {
+                    output.writingSince = -1
+                    if (!sent && reserve === output) {
+                        output.sendFailed = true
+                        retry.failed(now())
+                    }
+                }
+            }
+            LockSupport.parkNanos(50_000_000)
+        }
+    }
+
+    private fun tryTransfer(gen: Int, active: Route, h: LinkHealth, time: Long, connected: Boolean): Boolean {
+        val d = dual ?: return false
+        val other = reserve ?: return false
+        val quality = d.standby
+        if (closing || d.claiming || !d.enrolled || h.phase != LinkHealth.Phase.ACTIVE ||
+            !quality.ready(time) || other.writingSince >= 0 || !other.connected() || other.sendFailed ||
+            time - latest.updatedAt !in 0..120L || time - h.lastProgress > 180) return false
+        val backup = quality.latest ?: return false
+        val previous = lastFrame ?: return false
+        if (previous.flags and (Protocol.FLAG_LINK_PROBE or Protocol.FLAG_RELEASE) != 0 ||
+            backup.systemFlags and 1 == 0 || backup.aircraft != latest.aircraft ||
+            backup.engineFlags and Protocol.ENGINE_MODEL_MISMATCH != 0 ||
+            previous.aircraft != latest.aircraft) return false
+        if (latest.throttleEngaged && (backup.systemFlags and Protocol.SYSTEM_THROTTLE_REARM != 0 ||
+                latest.aircraft != 3 && (backup.engineFlags and 5 != 5 ||
+                backup.engineAgeMs + time - quality.lastReply >= 500))) return false
+
+        val fault = !connected || h.stalled(time) ||
+            active.writingSince >= 0 && time - active.writingSince >= 90
+        if (!fault) {
+            // 计划切换只在操纵空闲时发生。关键阶段只允许故障接替。
+            val initial = d.generation == 0 && active.channel == Channel.BLUETOOTH
+            val stationary = backup.ground == 2 && backup.airspeedKt in 0f..3f &&
+                kotlin.math.abs(latest.output.aileron) < .05f && kotlin.math.abs(latest.output.elevator) < .05f
+            if (!quality.stable(time) || !initial && (time - d.switchedAt < Continuity.COOLDOWN_MS ||
+                    !quality.quality.betterThan(d.activeQuality)) ||
+                !initial && active.channel != Channel.BLUETOOTH && d.activeQuality.slow < 3 ||
+                latest.yoke && !stationary || latest.throttleEngaged || latest.controls.buttons != 0 ||
+                latest.controls.command != 0 || latest.output.rudder != 0f || latest.controls.steering != 0f) return false
+        }
+        // 不改变逻辑 epoch；仍需收到新通道的签名回执。超时由原有保护路径交还。
+        d.switch(time)
+        route = other
+        other.activeSince = time
+        reserve = active
+        reserveSince = time
+        if (fault) incidents.trigger(time, "主链路异常 · ${active.name}")
+        Log.i(TAG, "申请操纵权交接 ${active.name} → ${other.name}")
+        startSender(gen)
+        LockSupport.unpark(reserveThread)
+        return true
+    }
+
+    private fun findAdb(gen: Int): Route? {
+        val tcp = TcpLink { acceptTelemetry(gen, Channel.ADB_REVERSE_TCP, it) }
+        return if (tcp.connect(350)) Route(Channel.ADB_REVERSE_TCP, "ADB", { tcp.isReady },
+            { tcp.send(it, it.size) }, tcp::close) else null
     }
 
     private fun findWired(gen: Int): Route? {
@@ -295,9 +542,7 @@ class LinkManager(
                 return Route(Channel.USB_TETHER_UDP, "USB 网络共享", { udp.isReady },
                     { udp.send(it, it.size) }, udp::stop)
             }
-            val tcp = TcpLink { acceptTelemetry(gen, Channel.ADB_REVERSE_TCP, it) }
-            return if (tcp.connect(350)) Route(Channel.ADB_REVERSE_TCP, "ADB", { tcp.isReady },
-                { tcp.send(it, it.size) }, tcp::close) else null
+            return findAdb(gen)
         } finally {
             if (!keepUdp) udp.stop()
         }
@@ -332,9 +577,18 @@ class LinkManager(
             if (neutral) 0 else snapshot.controls.commandId)
     }
 
+    // 旧的系统写入可能还在阻塞，新通道必须拥有独立发送线程和缓冲区。
+    private fun startSender(gen: Int) {
+        val old = senderThread
+        senderThread = thread(start = false, name = "link-sender", isDaemon = true) { senderLoop(gen) }
+        senderThread!!.start()
+        LockSupport.unpark(old)
+    }
+
     private fun senderLoop(gen: Int) {
-        val packet = ByteArray(Protocol.STATE_SIZE)
-        var seq = 0
+        val legacy = ByteArray(Protocol.STATE_SIZE)
+        val paired = ByteArray(Protocol.MAX_STATE_SIZE)
+        var packet = legacy
         var policy = SendPolicy()
         var previous: LinkHealth? = null
         var rateAt = now()
@@ -345,7 +599,7 @@ class LinkManager(
             var frame: Protocol.State? = null
             val time = now()
             synchronized(this) {
-                if (!live(gen)) return
+                if (!live(gen) || Thread.currentThread() !== senderThread) return
                 if (time - rateAt >= 1000) {
                     measuredHz = rateCount * 1000f / (time - rateAt)
                     rateAt = time
@@ -355,13 +609,27 @@ class LinkManager(
                 val h = health
                 if (active != null && !active.sendFailed && h != null) {
                     if (previous !== h) { previous = h; policy = SendPolicy() }
-                    val state = buildState(h, seq, time)
-                    val step = if (active.channel == Channel.BLUETOOTH) h.interval(seq, time) else 10
-                    sleepMs = policy.waitMs(state, time, step)
+                    val d = dual
+                    val state = buildState(h, sequence, time)
+                    val step = when (active.channel) {
+                        Channel.BLUETOOTH -> h.interval(time)
+                        Channel.ADB_REVERSE_TCP -> h.adbInterval(time)
+                        else -> 10
+                    }
+                    sleepMs = policy.waitMs(state, time, step, if (d?.claiming == true) 25 else if (d != null) 90 else 200)
                     if (sleepMs == 0L) {
-                        Protocol.encodeState(state, packet)
+                        if (active.channel == Channel.ADB_REVERSE_TCP && step > 10) stats.adbBackoffFrames++
+                        val encoded = when {
+                            d != null -> d.protect(state, active.channel)
+                            active.channel == Channel.BLUETOOTH && h.phase == LinkHealth.Phase.PROBING ->
+                                state.copy(requestId = Continuity.OFFER)
+                            else -> state
+                        }
+                        packet = if (encoded.proof == null) legacy else paired
+                        Protocol.encodeState(encoded, packet)
                         active.writingSince = time
                         h.sending(state, time, policy.idle(state))
+                        sequence++
                         target = active
                         frame = state
                     }
@@ -381,6 +649,7 @@ class LinkManager(
             synchronized(this) {
                 if (!live(gen)) return
                 output.writingSince = -1
+                if (Thread.currentThread() !== senderThread) return
                 if (route === output) {
                     if (!sent) {
                         output.sendFailed = true
@@ -389,8 +658,13 @@ class LinkManager(
                         policy.sent(state, time)
                         stats.sent(state, time)
                         if (state.flags and Protocol.FLAG_RELEASE != 0 && !closing &&
-                            state.controlAgeMs > Protocol.CONTROL_LIMIT_MS && latest.updatedAt > 0) stats.stale++
-                        seq++
+                            state.controlAgeMs > Protocol.CONTROL_LIMIT_MS && latest.updatedAt > 0 &&
+                            health?.phase == LinkHealth.Phase.ACTIVE) {
+                            stats.stale++
+                            if (lastFrame?.let { it.flags and Protocol.FLAG_RELEASE == 0 } == true)
+                                incidents.trigger(time, "手机控制更新超过 200 毫秒")
+                        }
+                        lastFrame = state
                         sentCount++
                         rateCount++
                     }

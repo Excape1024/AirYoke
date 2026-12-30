@@ -1235,10 +1235,13 @@
         const trimMinCx = xCtr + 10 + trimHw;
         const trimPluCx = xCtr + wCtr - 10 - trimHw;
         const chipY = cardTop + centerH - 18;
-        const attTop = engineY + 11;
-        const attBot = chipY - 15;
+        // 与 CockpitGeometry 一致。第二行只在有发动机数据或 F/A-18E 副行时占位。
+        // 为字形、半径外 5 单位的玻璃边缘及底部状态条留出空间。
+        const hasSecondLine = Boolean(flightSecondary);
+        const attTop = hasSecondLine ? engineY + 12 : flightY + 17;
+        const attBot = chipY - 16;
         const attCy = (attTop + attBot) * 0.5;
-        const attR = Math.min((attBot - attTop) * 0.485, (wCtr - 28) * 0.44);
+        const attR = Math.min(attBot - attTop, wCtr - 12) * 0.5;
 
         const rudRailY = rudderY + rudderH * 0.65;
         const rudderLabelY = rudderY + 14;
@@ -1255,7 +1258,7 @@
         const center = {
           card: { x: xCtr, y: cardTop, w: wCtr, h: centerH, r: 24 },
           rudderCard: { x: xCtr, y: rudderY, w: wCtr, h: rudderH, r: 22 },
-          attCx, attCy, attR, flightY, engineY, chipY, rudderLabelY,
+          attCx, attCy, attR, flightY, engineY, chipY, rudderLabelY, hasSecondLine,
           trimT, f18T,
           trimMinus: trimT > 0.03 ? { id: 'trimMinus', cx: trimMinCx, cy: trimCy, hw: trimHw * trimT, hh: trimHh * trimT, r: trimHh * trimT, label: '配平−', alpha: trimT } : null,
           trimPlus:  trimT > 0.03 ? { id: 'trimPlus',  cx: trimPluCx, cy: trimCy, hw: trimHw * trimT, hh: trimHh * trimT, r: trimHh * trimT, label: '配平+', alpha: trimT } : null,
@@ -1668,10 +1671,17 @@
         const degFont = Math.max(10.5, Math.min(13.5, attR * 0.112));
         bgCtx.font = `600 ${degFont.toFixed(1)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
         bgCtx.fillStyle = '#FFFFFF'; bgCtx.textAlign = 'center';
-        const hw = attR * 0.34, gap = attR * 0.13, lblOff = Math.max(12, attR * 0.13);
         for (let deg = -60; deg <= 60; deg += 10) {
           if (deg === 0) continue;
           const py = -deg * pxPerDeg;
+          // 靠近圆盘边缘时收短俯仰线，让数字完整落在圆内。俯仰角的垂直比例保持不变。
+          const distance = Math.abs(py + sim.pitchDeg * pxPerDeg);
+          if (distance >= attR) continue;
+          const outerY = distance + degFont * 0.45;
+          const chord = Math.sqrt(Math.max(0, (attR - 6) ** 2 - outerY ** 2));
+          const labelX = Math.min(attR * 0.47, chord - degFont * 0.65);
+          const hw = clamp(labelX - degFont * 0.86, attR * 0.1, attR * 0.34);
+          const gap = Math.min(attR * 0.13, hw * 0.4);
           bgCtx.strokeStyle = 'rgba(255,255,255,0.92)'; bgCtx.lineWidth = 1.6;
           if (deg > 0) {
             bgCtx.beginPath(); bgCtx.moveTo(-hw, py); bgCtx.lineTo(-gap, py); bgCtx.moveTo(gap, py); bgCtx.lineTo(hw, py); bgCtx.stroke();
@@ -1680,8 +1690,9 @@
             bgCtx.beginPath(); bgCtx.moveTo(-hw, py); bgCtx.lineTo(-gap, py); bgCtx.moveTo(gap, py); bgCtx.lineTo(hw, py); bgCtx.stroke();
             bgCtx.restore();
           }
+          if (labelX < hw + degFont * 0.78) continue;
           const lbl = String(Math.abs(deg));
-          bgCtx.fillText(lbl, -hw - lblOff, py + 3.8); bgCtx.fillText(lbl, hw + lblOff, py + 3.8);
+          bgCtx.fillText(lbl, -labelX, py + 3.8); bgCtx.fillText(lbl, labelX, py + 3.8);
         }
         bgCtx.restore();
       }
@@ -2617,7 +2628,13 @@
         const { attCx, attCy, attR } = layout.center;
         if (partialOnly) {
           fgCtx.setTransform(fgCanvas.width / W, 0, 0, fgCanvas.height / H, 0, 0);
+          // 单行仪表放大后，外接矩形的两个上角可能碰到配平按钮。
+          if (layout.center.trimMinus) {
+            fgCtx.save();
+            fgCtx.beginPath(); fgCtx.arc(attCx, attCy, attR + 3, 0, Math.PI * 2); fgCtx.clip();
+          }
           fgCtx.clearRect(attCx - attR - 3, attCy - attR - 3, (attR + 3) * 2, (attR + 3) * 2);
+          if (layout.center.trimMinus) fgCtx.restore();
         }
         fgCtx.save();
         fgCtx.translate(attCx, attCy);
@@ -2755,13 +2772,12 @@
         drawFloatingValueBadge(fgCtx, layout.throttle.railX + 68, ty, formatThrottle(sim.throttleVis.v), Math.max(0, lensStates.throttle.tooltip.v), P);
 
         fgCtx.textAlign = 'center';
-        const flightLines = data.flight.split('\n');
-        const ctrMaxTextW = sim.showManualTrim ? Math.max(160, layout.center.card.w - 150) : Math.max(240, layout.center.card.w - 28);
+        const ctrMaxTextW = (sim.showManualTrim || layout.center.trimMinus) ? Math.max(160, layout.center.card.w - 150) : Math.max(240, layout.center.card.w - 28);
         fgCtx.font = ac.f18 ? '700 14.5px ui-monospace, SFMono-Regular, Menlo, monospace' : '700 22px ui-monospace, SFMono-Regular, Menlo, monospace';
         fgCtx.fillStyle = P.onSurface;
-        fgCtx.fillText(flightLines[0], layout.center.attCx, layout.center.flightY, ctrMaxTextW);
+        fgCtx.fillText(flightPrimary, layout.center.attCx, layout.center.flightY, ctrMaxTextW);
         fgCtx.font = mono; fgCtx.fillStyle = P.onVariant;
-        fgCtx.fillText(flightLines[1] || data.engine, layout.center.attCx, layout.center.engineY, ctrMaxTextW);
+        fgCtx.fillText(flightSecondary, layout.center.attCx, layout.center.engineY, ctrMaxTextW);
 
         for (const btn of [layout.center.trimMinus, layout.center.trimPlus, layout.center.nwsBtn, layout.center.gearBtn]) {
           if (!btn || btn.alpha < 0.15) continue;
@@ -3582,6 +3598,7 @@
 
       // 原生端掌管输入及遥测。画布只回传机型选择和面板操作，不回传任何飞行指令。
       let data, reply, apLabels, flapStops = [], lastConfig = null, lastTheme = null;
+      let flightPrimary = '', flightSecondary = '';
       const brightnessNames = ['light','dark','black'];
       const styleNames = ['vivid','tinted','soft','monochrome'];
       function restoreProfile() {
@@ -3656,6 +3673,14 @@
         }
         trimMorph.to((ui.settingsOpen ? s.ac === 4 && sim.showManualTrim : s.trim) ? 1 : 0,SPRINGS.layoutMorph);
         if (!ui.settingsOpen) sim.showManualTrim = s.trim;
+        if (first || data.flight !== s.flight || data.engine !== s.engine) {
+          const [primary, secondary] = s.flight.split('\n');
+          const nextLine = secondary || s.engine || '';
+          // 切换行数时，即使弹窗打开也要同步更新仪表底图与前景。
+          if (Boolean(nextLine) !== Boolean(flightSecondary)) bgStamp = -Infinity;
+          flightPrimary = primary;
+          flightSecondary = nextLine;
+        }
         data = s;
         sim.yokeOn = s.yoke; sim.throttleManual = s.manual;
         sim.spoilersArmed = s.arm; sim.parkingBrake = s.park; sim.brakePressed = s.brake;
@@ -3948,7 +3973,7 @@
           dpr, Math.round(W * 10), Math.round(H * 10), palette, sim.aircraftIdx, sim.throttleManual, q(sim.throttleVis.v), q(sim.engine1), q(sim.throttle),
           q(sim.spoilersVis.v), q(sim.flapsVis.v), q(sim.flapsActual), q(sim.flaps), flapStops.length,
           sim.flapNotchPulse.map(q).join(','), q(sim.rudderVis.v), q(sim.rudderCenterFlash), q(layout.center.f18T),
-          q(sim.calPulse), sim.brakePressed, q(armBlend), q(apBlend), q(parkBlend), sparkVer, data.notice ? 1 : 0,
+          q(sim.calPulse), sim.brakePressed, q(armBlend), q(apBlend), q(parkBlend), sparkVer, data.notice ? 1 : 0, layout.center.hasSecondLine,
         ].join('|');
 
         let capSig = '';

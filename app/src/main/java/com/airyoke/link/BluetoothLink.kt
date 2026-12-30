@@ -1,6 +1,7 @@
 package com.airyoke.link
 
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothSocket
 import android.content.Context
@@ -30,7 +31,12 @@ class BluetoothLink(context: Context, private val receive: (Protocol.Telemetry) 
             if (!radio.isEnabled) { message = "请开启手机蓝牙"; return false }
             // 手机正在扫描时再停止扫描，避免每次重试都打断系统蓝牙操作。
             if (radio.isDiscovering) radio.cancelDiscovery()
-            own = radio.getRemoteDevice(address).createRfcommSocketToServiceRecord(SERVICE_ID)
+            val device = radio.getRemoteDevice(address)
+            if (device.bondState != BluetoothDevice.BOND_BONDED) {
+                message = "请选择已配对的电脑"
+                return false
+            }
+            own = device.createRfcommSocketToServiceRecord(SERVICE_ID)
             val candidate = own
             socket = candidate
             thread(name = "bluetooth-connect-timeout", isDaemon = true) {

@@ -120,9 +120,8 @@ class AttitudeIndicatorView @JvmOverloads constructor(
     private var previousRadius = 0f
     private fun dialRadius(): Float {
         val d = resources.displayMetrics.density
-        val available = min(width,height)*.5f-7*d
-        val heroHeight = (parent as? View)?.height ?: height
-        return minOf(available,heroHeight*.285f,106*d)
+        // 原生备用布局已由父容器扣除数据行和提示条。留出外圈和阴影即可。
+        return min(width, height) * .5f - 7 * d
     }
     private var pulseStart = -1L
     fun pulse() { pulseStart = android.os.SystemClock.uptimeMillis(); invalidate() }

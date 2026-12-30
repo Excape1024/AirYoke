@@ -111,7 +111,7 @@ public sealed class UdpServer : IDisposable
     {
         ReadOnlySpan<byte> span = data;
 
-        byte kind = Protocol.DecodeHandshake(span);
+        byte kind = span.Length == Protocol.HandshakeSize ? Protocol.DecodeHandshake(span) : (byte)0;
         if (kind == Protocol.KindDiscover)
         {
             // 手机在找我们，立刻回 beacon，不用等下一个周期
@@ -120,7 +120,7 @@ public sealed class UdpServer : IDisposable
         }
         if (kind == Protocol.KindBeacon) return; // 我们只发不收
 
-        if (Protocol.TryDecodeState(span, out var state))
+        if (Protocol.TryDecodeState(span, out var state) && span.Length == Protocol.WireSize(state))
         {
             if (_phoneEndPoint != null && !_phoneEndPoint.Equals(from) &&
                 (DateTime.UtcNow - LastReceiveUtc).TotalMilliseconds < 500) return;
@@ -209,7 +209,7 @@ public sealed class UdpServer : IDisposable
         var target = _phoneEndPoint;
         if (client is null || target is null) return;
 
-        var packet = new byte[Protocol.TelemetrySize];
+        var packet = new byte[Protocol.WireSize(telemetry)];
         Protocol.EncodeTelemetry(telemetry, packet);
         try
         {

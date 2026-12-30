@@ -110,6 +110,8 @@ public sealed partial class SimConnectOutput : ISimOutput
     private Task? _pumpTask;
 
     private Protocol.State _latest;
+    private byte _inputChannel;
+    private int _inputGeneration;
     private bool _hasState;
     private long _lastInputMs;
     private long _aircraftReadyAfter;
@@ -195,6 +197,7 @@ public sealed partial class SimConnectOutput : ISimOutput
         MapEvents();
         SubscribeTelemetry();
         _aircraftTelemetry.Subscribe(_handle);
+        Landing?.Subscribe(_handle);
 
         _pumpTask = Task.Run(() => PumpLoop(_cts.Token));
         _log($"已连接模拟器，SimConnect.dll = {SimConnectApi.ResolvedPath}");
@@ -320,7 +323,9 @@ public sealed partial class SimConnectOutput : ISimOutput
     // ---------------- 发送 ----------------
 
     /// <summary>由桥接主循环调用。只记录，不做 I/O（SimConnect 不是线程安全的）。</summary>
-    public void Apply(in Protocol.State state)
+    public void Apply(in Protocol.State state) => ApplyControl(state, 0, 0);
+
+    internal void ApplyControl(in Protocol.State state, byte channel, int generation)
     {
         lock (_stateLock)
         {
@@ -331,6 +336,8 @@ public sealed partial class SimConnectOutput : ISimOutput
                 (_latest.ThrottleEngaged && now - _lastInputMs + _latest.ControlAgeMs > Protocol.ControlLimitMs)))
                 _pendingRelease = true;
             _latest = state;
+            _inputChannel = channel;
+            _inputGeneration = generation;
             _hasState = true;
             _lastInputMs = now;
         }
@@ -712,6 +719,7 @@ public sealed partial class SimConnectOutput : ISimOutput
 
     internal void ResetForAircraftLoad()
     {
+        Landing?.End();
         ResetFbwHandles();
         // 新飞机已加载，不能把上一架的反推释放轴值或未完成命令写入新飞机。
         lock (_stateLock) { _hasState = false; _pendingRelease = false; }
@@ -731,6 +739,7 @@ public sealed partial class SimConnectOutput : ISimOutput
     {
         if (pData == IntPtr.Zero || cbData < 12) return;
         uint messageId = (uint)Marshal.ReadInt32(pData, SimConnectApi.RecvOffsetId);
+        if (Landing?.Dispatch(pData, cbData, messageId, this) == true) return;
         if (_aircraftTelemetry.Dispatch(pData, cbData, messageId))
         {
             if (messageId == SimConnectApi.RECV_ID_EVENT_FILENAME && cbData >= 284 &&
@@ -740,6 +749,7 @@ public sealed partial class SimConnectOutput : ISimOutput
         }
         if (messageId == SimConnectApi.RECV_ID_QUIT)
         {
+            Landing?.End();
             SimConnectApi.SimConnect_Close(_handle);
             _handle = IntPtr.Zero;
             lock (_stateLock) { _hasState = false; _pendingRelease = false; }
@@ -772,7 +782,13 @@ public sealed partial class SimConnectOutput : ISimOutput
 
         double value = BitConverter.Int64BitsToDouble(
             Marshal.ReadInt64(pData, SimConnectApi.RecvOffsetSimObjectData));
-        if (!double.IsFinite(value)) return;
+        if (!double.IsFinite(value))
+        {
+            // 机模已明确返回无效数据，不能继续用上一次成功的双杆或 N1 读数。
+            if (index is FieldThrottleLever or 26 or 27 or 28)
+                lock (_telemetry) _telemetryTimes[index] = 0;
+            return;
+        }
 
         lock (_telemetry)
         {
@@ -788,6 +804,7 @@ public sealed partial class SimConnectOutput : ISimOutput
     {
         _cts.Cancel();
         _pumpTask?.GetAwaiter().GetResult();
+        Landing?.End();
         try
         {
             if (_handle != IntPtr.Zero)

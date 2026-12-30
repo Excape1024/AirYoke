@@ -24,6 +24,9 @@ internal class LinkMetrics {
     val samples = SampleWindow()
     var rejected = 0L
     var stale = 0L
+    var adbBackoffFrames = 0L
+    var throttleStops = 0
+    var lastThrottleStop = "无"
     var pauses = 0
     var renewals = 0
     var reconnects = 0
@@ -59,7 +62,9 @@ internal class LinkMetrics {
         return "距上行确认 / 遥测　$ages\n" +
             "保护暂停 $pauses 次　原通道重握手 $renewals 次　重连成功 $reconnects 次\n" +
             "最近异常　$reason　恢复耗时　$recovery\n" +
-            "过期输入 $stale 帧　无效回包 $rejected 帧\n\n" +
+            "过期输入 $stale 帧　无效回包 $rejected 帧\n" +
+            "ADB 减量期间发送 $adbBackoffFrames 帧\n" +
+            "油门保护 $throttleStops 次　最近原因 $lastThrottleStop\n\n" +
             "最近样本　中位数 / P95 / P99\n" +
             "有效确认往返　${rtt.summary()}\n发包间隔　${spacing.summary()}\n采样到发送　${samples.summary()}"
     }

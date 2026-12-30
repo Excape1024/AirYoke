@@ -35,4 +35,16 @@ class SendPolicyTest {
         assertEquals(123456, view.getInt(24)); assertEquals(25, view.getShort(28).toInt())
         assertEquals(30, view.getShort(30).toInt()); assertEquals(44, view.getInt(32))
     }
+    @Test fun ADB积压时放慢连续轴但立即交还或响应手动变化() {
+        val policy = SendPolicy()
+        val active = state(Protocol.FLAG_THROTTLE_ENGAGED).copy(buttons = 0x100)
+        policy.sent(active, 1000)
+        assertEquals(39L, policy.waitMs(active, 1001, 40))
+        for (changed in listOf(active.copy(flags = Protocol.FLAG_RELEASE),
+                active.copy(flags = 0), active.copy(buttons = 0), active.copy(throttle = 100),
+                active.copy(command = 1), active.copy(rudder = 500)))
+            assertEquals(0L, policy.waitMs(changed, 1001, 40))
+        policy.sent(state(), 1100)
+        assertEquals(199L, policy.waitMs(state(), 1101, 40))
+    }
 }

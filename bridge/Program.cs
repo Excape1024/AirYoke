@@ -164,7 +164,8 @@ public static class Program
 
         using var udp = new UdpServer(OnState, Log);
         using var tcp = new TcpServer(OnState, Log);
-        using var adb = new AdbReverse(Log, hasLiveConnection: () => tcp.Connected);
+        using var adb = new AdbReverse(Log, hasLiveConnection: () => tcp.Connected ||
+            (DateTime.UtcNow - udp.LastReceiveUtc).TotalMilliseconds <= Protocol.SessionLimitMs);
         using ISimOutput sim = args.Contains("--dry-run") ? new DryRunOutput() : new SimConnectOutput(Log);
         _sim = sim;
 
@@ -279,6 +280,7 @@ public static class Program
 
     private static void OnState(Protocol.State state)
     {
+        if (state.Proof != null) return; // 双通道必须经过桌面运行时的操纵权仲裁。
         lock (StateLock)
         {
             if (_sim is DryRunOutput && (state.Buttons != _latestState.Buttons || state.Aux != _latestState.Aux ||
@@ -414,7 +416,7 @@ public static class Program
     private static void PrintBanner()
     {
         Console.WriteLine();
-        Console.WriteLine("  AirYoke 2.0.1 桥接程序 —— 手机当飞行操纵盘");
+        Console.WriteLine("  AirYoke 4.0 RC2 桥接程序 —— 手机当飞行操纵盘");
         Console.WriteLine("  ─────────────────────────────────────────");
         Console.WriteLine($"  监听端口 {Protocol.Port}（UDP 广播 + TCP 回环）");
     }
@@ -428,7 +430,7 @@ public static class Program
 
             两条通道会自动就绪，用哪条由手机决定：
               A. USB 网络共享 + UDP   手机打开「USB 网络共享」即可，免装驱动
-              B. adb reverse + TCP    需要手机开启 USB 调试
+              B. adb reverse + TCP    支持 USB 调试或已连接的无线调试
 
             选项:
               -h, --help    显示本帮助
@@ -442,7 +444,8 @@ public static class Program
               --enginewatch-v2   只读观察 V2 双杆与双发 N1，十秒后退出
               --enginewatch-fbw  只读观察 FlyByWire 双杆与双发 N1，十秒后退出
 
-            版本 2.3 使用协议八，新增模拟器 F/A-18E 模式；V2 / FlyByWire 保留双杆与双发 N1，请配套更新两端。
+            4.0 RC2 兼容协议八。双链路使用协议九，需配套手机端并先选择蓝牙电脑。
+            AIRYOKE_LANDINGS=0 关闭着陆复盘，AIRYOKE_INCIDENTS=0 关闭电脑端通信记录。
             """);
     }
 }

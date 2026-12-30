@@ -46,6 +46,49 @@ object Protocol {
 
     /** PC → 手机 的遥测包长度。 */
     const val TELEMETRY_SIZE = 122
+
+    // 协议九附加字段位于原正文与 CRC 之间。发现包和未协商双路的会话继续使用协议八。
+    const val DUAL_VERSION = 9
+    private const val PROOF_SIZE = 10 + LinkProof.TAG_SIZE
+    const val MAX_STATE_SIZE = STATE_SIZE + PROOF_SIZE
+    const val MAX_TELEMETRY_SIZE = TELEMETRY_SIZE + PROOF_SIZE
+    fun wireSize(s: State) = if (s.proof == null) STATE_SIZE else MAX_STATE_SIZE
+    fun wireSize(t: Telemetry) = if (t.proof == null) TELEMETRY_SIZE else MAX_TELEMETRY_SIZE
+
+    private fun finish(out: ByteArray, offset: Int, body: Int, proof: LinkProof?): Int {
+        var i = body
+        if (proof != null) {
+            out[i++] = proof.kind.toByte()
+            out[i++] = proof.route.toByte()
+            i = putI32(out, i, proof.generation)
+            i = putI32(out, i, proof.echo)
+            proof.tag.copyInto(out, i)
+            i += LinkProof.TAG_SIZE
+        }
+        return putU16(out, i, crc16(out, offset, i - offset)) - offset
+    }
+
+    // CRC 只检查传输。协议九会话由 LinkSeal 另行认证。
+    private fun validFrame(buf: ByteArray, length: Int, offset: Int, legacySize: Int): Boolean {
+        if (offset < 0 || length !in offset..buf.size || length - offset < legacySize ||
+            readU16(buf, offset) != MAGIC) return false
+        val size = when (buf[offset + 2].toInt()) {
+            VERSION -> legacySize
+            DUAL_VERSION -> legacySize + PROOF_SIZE
+            else -> return false
+        }
+        return length - offset >= size &&
+            readU16(buf, offset + size - 2) == crc16(buf, offset, size - 2)
+    }
+
+    private fun readProof(buf: ByteArray, offset: Int, legacySize: Int): LinkProof? {
+        if (buf[offset + 2].toInt() != DUAL_VERSION) return null
+        val body = offset + legacySize - 2
+        return LinkProof(buf[body].toInt() and 255, buf[body + 1].toInt() and 255,
+            readI32(buf, body + 2), readI32(buf, body + 6),
+            buf.copyOfRange(body + 10, body + PROOF_SIZE))
+    }
+
     const val ENGINE_LEVERS_VALID = 1
     const val ENGINE_N1_VALID = 2
     const val ENGINE_CONTROL_READY = 4
@@ -112,7 +155,7 @@ object Protocol {
      * [elevator] / [aileron] / [rudder] / [throttle] 的语义见
      * [com.airyoke.core.ControlOutput] —— 正方向分别是抬头、右滚、右偏航、满推力。
      */
-    data class State(
+    data class State @JvmOverloads constructor(
         val seq: Int,
         val flags: Int,
         val elevator: Int,
@@ -127,6 +170,7 @@ object Protocol {
         val controlAgeMs: Int = 0,
         val requestId: Int = 0,
         val steering: Int = 0, val command: Int = 0, val steeringMode: Int = 0, val commandId: Int = 0,
+        val proof: LinkProof? = null,
     ) {
         /** 已完成校准。未校准时桥接程序拒绝输出，避免飞机乱动。 */
         val calibrated: Boolean get() = (flags and FLAG_CALIBRATED) != 0
@@ -137,14 +181,15 @@ object Protocol {
     }
 
     /**
-     * 把一帧状态编码进 [out]（长度至少 [STATE_SIZE]），返回实际写入的字节数。
+     * 把一帧状态编码进 [out]（长度至少为 [wireSize] 的返回值），返回实际写入的字节数。
      *
      * 复用外部传入的数组是为了 100Hz 下不产生垃圾 —— 这个函数每秒被调用 100 次。
      */
     fun encodeState(state: State, out: ByteArray, offset: Int = 0): Int {
+        require(offset >= 0 && offset <= out.size - wireSize(state))
         var i = offset
         i = putU16(out, i, MAGIC)
-        out[i++] = VERSION.toByte()
+        out[i++] = (if (state.proof == null) VERSION else DUAL_VERSION).toByte()
         out[i++] = state.flags.toByte()
         i = putI32(out, i, state.seq)
         i = putI16(out, i, state.elevator)
@@ -162,25 +207,15 @@ object Protocol {
         out[i++] = state.command.toByte()
         out[i++] = state.steeringMode.toByte()
         i = putI32(out, i, state.commandId)
-        val crc = crc16(out, offset, i - offset)
-        i = putU16(out, i, crc)
-        return i - offset
+        return finish(out, offset, i, state.proof)
     }
 
     /**
      * 解码状态包。任何校验不过都返回 null —— 宁可不动作，也不要把垃圾数据当成舵量送进飞机。
      */
     fun decodeState(buf: ByteArray, length: Int, offset: Int = 0): State? {
-        if (length - offset < STATE_SIZE) return null
-        var i = offset
-        if (readU16(buf, i) != MAGIC) return null
-        i += 2
-        if (buf[i++].toInt() and 0xFF != VERSION) return null
-
-        val expectedCrc = readU16(buf, offset + STATE_SIZE - 2)
-        val actualCrc = crc16(buf, offset, STATE_SIZE - 2)
-        if (expectedCrc != actualCrc) return null
-
+        if (!validFrame(buf, length, offset, STATE_SIZE)) return null
+        var i = offset + 3
         val flags = buf[i++].toInt() and 0xFF
         val seq = readI32(buf, i); i += 4
         val elevator = readI16(buf, i); i += 2
@@ -197,13 +232,14 @@ object Protocol {
 
         return State(seq, flags, elevator, aileron, rudder, throttle, buttons, aux, timestampMs,
             session, sampleAgeMs, controlAgeMs, requestId,
-            readI16(buf, i + 4), buf[i + 6].toInt() and 255, buf[i + 7].toInt() and 255, readI32(buf, i + 8))
+            readI16(buf, i + 4), buf[i + 6].toInt() and 255, buf[i + 7].toInt() and 255, readI32(buf, i + 8),
+            readProof(buf, offset, STATE_SIZE))
     }
 
     // ================= 遥测包（PC → 手机） =================
 
     /** 桥接程序回传的飞行数据，显示在手机界面上。 */
-    data class Telemetry(
+    data class Telemetry @JvmOverloads constructor(
         val seq: Int,
         val airspeedKt: Float,
         val altitudeFt: Float,
@@ -245,63 +281,62 @@ object Protocol {
         val loadG: Float = Float.NaN,
         val trimPct: Float = Float.NaN,
         val ground: Int = 0, val steeringStatus: Int = 0,
+        val proof: LinkProof? = null,
     )
 
     fun encodeTelemetry(t: Telemetry, out: ByteArray, offset: Int = 0): Int {
+        require(offset >= 0 && offset <= out.size - wireSize(t))
+        // 签名覆盖每个字节，包括 .NET 发送的 NaN 符号位。协议八沿用原先的规范化。
+        fun putFloat(i: Int, v: Float) = putI32(out, i, if (t.proof == null) v.toBits() else v.toRawBits())
         var i = offset
         i = putU16(out, i, MAGIC)
-        out[i++] = VERSION.toByte()
+        out[i++] = (if (t.proof == null) VERSION else DUAL_VERSION).toByte()
         out[i++] = t.systemFlags.toByte()
         i = putI32(out, i, t.seq)
-        i = putF32(out, i, t.airspeedKt)
-        i = putF32(out, i, t.altitudeFt)
-        i = putF32(out, i, t.headingDeg)
-        i = putF32(out, i, t.pitchDeg)
-        i = putF32(out, i, t.bankDeg)
-        i = putF32(out, i, t.verticalSpeedFpm)
+        i = putFloat(i, t.airspeedKt)
+        i = putFloat(i, t.altitudeFt)
+        i = putFloat(i, t.headingDeg)
+        i = putFloat(i, t.pitchDeg)
+        i = putFloat(i, t.bankDeg)
+        i = putFloat(i, t.verticalSpeedFpm)
         out[i++] = if (t.gearDown) 1 else 0
         out[i++] = t.flapsIndex.toByte()
         out[i++] = if (t.autopilotOn) 1 else 0
         out[i++] = t.linkQuality.toByte()
-        i = putF32(out, i, t.throttlePos)
-        i = putF32(out, i, t.spoilersPos)
+        i = putFloat(i, t.throttlePos)
+        i = putFloat(i, t.spoilersPos)
         out[i++] = if (t.autothrottleOn) 1 else 0
         out[i++] = t.aircraft.toByte()
         out[i++] = t.engineFlags.toByte()
-        i = putF32(out, i, t.throttlePos2)
-        i = putF32(out, i, t.n1Left)
-        i = putF32(out, i, t.n1Right)
+        i = putFloat(i, t.throttlePos2)
+        i = putFloat(i, t.n1Left)
+        i = putFloat(i, t.n1Right)
         i = putU16(out, i, t.engineAgeMs)
         i = putI32(out, i, t.ackSession)
         i = putI32(out, i, t.ackSeq)
         i = putI32(out, i, t.echoTimestampMs)
         i = putI32(out, i, t.ackRequestId)
         out[i++] = t.flapsCount.toByte()
-        i = putF32(out, i, t.steerLimit)
-        i = putF32(out, i, t.wheelAngle)
-        i = putF32(out, i, t.steerInput)
-        i = putF32(out, i, t.gearNose)
-        i = putF32(out, i, t.gearLeft)
-        i = putF32(out, i, t.gearRight)
-        i = putF32(out, i, t.mach)
-        i = putF32(out, i, t.aoa)
-        i = putF32(out, i, t.loadG)
-        i = putF32(out, i, t.trimPct)
+        i = putFloat(i, t.steerLimit)
+        i = putFloat(i, t.wheelAngle)
+        i = putFloat(i, t.steerInput)
+        i = putFloat(i, t.gearNose)
+        i = putFloat(i, t.gearLeft)
+        i = putFloat(i, t.gearRight)
+        i = putFloat(i, t.mach)
+        i = putFloat(i, t.aoa)
+        i = putFloat(i, t.loadG)
+        i = putFloat(i, t.trimPct)
         out[i++] = t.ground.toByte()
         out[i++] = t.steeringStatus.toByte()
-        val crc = crc16(out, offset, i - offset)
-        i = putU16(out, i, crc)
-        return i - offset
+        return finish(out, offset, i, t.proof)
     }
 
     fun decodeTelemetry(buf: ByteArray, length: Int, offset: Int = 0): Telemetry? {
-        if (length - offset < TELEMETRY_SIZE) return null
-        if (readU16(buf, offset) != MAGIC) return null
-        if (buf[offset + 2].toInt() and 0xFF != VERSION) return null
-
-        val expectedCrc = readU16(buf, offset + TELEMETRY_SIZE - 2)
-        if (expectedCrc != crc16(buf, offset, TELEMETRY_SIZE - 2)) return null
-
+        if (!validFrame(buf, length, offset, TELEMETRY_SIZE)) return null
+        val proof = readProof(buf, offset, TELEMETRY_SIZE)
+        if (proof != null && (buf[offset + 32].toInt() !in 0..1 ||
+            buf[offset + 34].toInt() !in 0..1 || buf[offset + 44].toInt() !in 0..1)) return null
         var i = offset + 4
         val seq = readI32(buf, i); i += 4
         val airspeed = readF32(buf, i); i += 4
@@ -347,6 +382,7 @@ object Protocol {
             loadG = readF32(buf, i + 33),
             trimPct = readF32(buf, i + 37),
             ground = buf[i + 41].toInt() and 255, steeringStatus = buf[i + 42].toInt() and 255,
+            proof = proof,
         )
     }
 
@@ -395,9 +431,6 @@ object Protocol {
         buf[i + 3] = ((v ushr 24) and 0xFF).toByte()
         return i + 4
     }
-
-    private fun putF32(buf: ByteArray, i: Int, v: Float): Int =
-        putI32(buf, i, java.lang.Float.floatToIntBits(v))
 
     private fun readU16(buf: ByteArray, i: Int): Int =
         (buf[i].toInt() and 0xFF) or ((buf[i + 1].toInt() and 0xFF) shl 8)

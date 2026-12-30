@@ -34,3 +34,37 @@ internal object CockpitSafeInsets {
         )
     }
 }
+
+/**
+ * 触摸序列使用按下时的整个座舱矩形。系统按钮的临时变化只保留最新值，
+ * 直到最后一个手指抬起。挖孔、分屏属于物理边界变化，不能延迟避让。
+ */
+internal class CockpitInsetsGate {
+    private var cutout: SafePadding? = null
+    private var multiWindow = false
+    private var touching = false
+    private var pending: SafePadding? = null
+    private var applied = SafePadding.ZERO
+
+    fun beginTouch() { touching = true }
+
+    fun update(physical: SafePadding, safe: SafePadding, split: Boolean): SafePadding? {
+        val structural = physical != cutout || split != multiWindow
+        cutout = physical
+        multiWindow = split
+        pending = safe.takeUnless { it == applied }
+        return if (touching && !structural) null else applyPending()
+    }
+
+    fun endTouch(): SafePadding? {
+        touching = false
+        return applyPending()
+    }
+
+    private fun applyPending(): SafePadding? {
+        val next = pending ?: return null
+        pending = null
+        applied = next
+        return next
+    }
+}

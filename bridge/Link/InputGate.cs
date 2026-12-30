@@ -12,13 +12,23 @@ public sealed class InputGate
     public long LastAt => _lastAt;
     public long Rejected { get; private set; }
 
-    public bool Accept(string source, Protocol.State state, long now)
+    public bool Accept(string source, Protocol.State state, long now) => Accept(source, state, now, false);
+
+    internal bool FreshTimestamp(int stamp, long now)
     {
+        long backlog = (long)unchecked((int)now - stamp) - _offset;
+        return backlog is >= -150 and <= 150;
+    }
+
+    internal bool Accept(string source, Protocol.State state, long now, bool transfer)
+    {
+        if (state.Proof != null) return Reject();
         bool probe = (state.Flags & Protocol.FlagLinkProbe) != 0;
         if (state.Session == 0 || state.ControlAgeMs > Protocol.ControlLimitMs && !probe && (state.Flags & Protocol.FlagRelease) == 0)
             return Reject();
         bool expired = _session != 0 && now - _lastAt > Protocol.SessionLimitMs;
-        if (_session != state.Session || _source != source || expired)
+        if (transfer && (expired || _session != state.Session || probe)) return Reject();
+        if (_session != state.Session || _source != source && !transfer || expired)
         {
             if (_session != 0 && !expired || !probe || _retired.Contains(state.Session)) return Reject();
             if (_session == state.Session) return Reject();
@@ -48,6 +58,7 @@ public sealed class InputGate
                 ControlAgeMs = (ushort)(state.ControlAgeMs + backlog)
             };
         }
+        if (transfer) _source = source;
         _seq = state.Seq;
         _lastAt = now;
         if (state.SampleAgeMs > Protocol.SampleLimitMs)
