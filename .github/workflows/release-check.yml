@@ -1,0 +1,27 @@
+name: Check homepage releases
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published, edited, released, prereleased, unpublished, deleted]
+  push:
+    branches: [main]
+    paths: [README.md, docs/English.md, tools/check_releases.py, tools/test_check_releases.py, .github/workflows/release-check.yml]
+  pull_request:
+    paths: [README.md, docs/English.md, tools/check_releases.py, tools/test_check_releases.py, .github/workflows/release-check.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Release events point at the tag, but the homepage lives on the default branch.
+          ref: ${{ github.event_name == 'release' && github.event.repository.default_branch || github.sha }}
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s tools -p 'test_check_releases.py'
+      - run: python3 tools/check_releases.py
